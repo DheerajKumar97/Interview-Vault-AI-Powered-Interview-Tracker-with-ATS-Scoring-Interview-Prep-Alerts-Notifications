@@ -4,6 +4,13 @@
 // Detect environment
 const isLocalhost = window.location.hostname === 'localhost';
 
+const DEFAULT_RENDER_BACKEND_URL = 'https://interview-vault-ai-powered-interview.onrender.com';
+
+const isLocalEnvironment =
+    import.meta.env.DEV ||
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1';
+
 // Base URLs for different environments
 // Priority:
 // 1. If running on localhost, always use local Python FastAPI server (port 3001)
@@ -14,8 +21,6 @@ const getApiBaseUrl = (): string => {
     // This allows Nginx to handle the proxying in Docker/Production
     // And Vite proxy to handle it in local development
     return import.meta.env.VITE_API_URL || '/api';
-    // Use environment variable or default to relative /api for production
-    return import.meta.env.VITE_API_URL || '/api';
 };
 
 export const API_BASE_URL = getApiBaseUrl();
@@ -23,6 +28,38 @@ export const API_BASE_URL = getApiBaseUrl();
 // Helper to get full endpoint URL
 export const getApiEndpoint = (functionName: string): string => {
     return `${API_BASE_URL}/${functionName}`;
+};
+
+const toHealthEndpoint = (url: string): string => {
+    const clean = url.replace(/\/+$/, '');
+    if (clean.endsWith('/api/health')) {
+        return clean;
+    }
+    if (clean.endsWith('/api')) {
+        return `${clean}/health`;
+    }
+    return `${clean}/api/health`;
+};
+
+/**
+ * Resolve the backend health endpoint URL.
+ * In production, hits the public backend Render URL directly so Render's edge router wakes it up.
+ */
+export const getBackendHealthUrl = (): string => {
+    if (isLocalEnvironment) {
+        return toHealthEndpoint(API_BASE_URL);
+    }
+
+    const configuredBackendUrl = (import.meta.env.VITE_BACKEND_URL as string | undefined)?.trim();
+    if (configuredBackendUrl) {
+        return toHealthEndpoint(configuredBackendUrl);
+    }
+
+    if (API_BASE_URL.startsWith('http://') || API_BASE_URL.startsWith('https://')) {
+        return toHealthEndpoint(API_BASE_URL);
+    }
+
+    return toHealthEndpoint(DEFAULT_RENDER_BACKEND_URL);
 };
 
 // Log configuration on module load

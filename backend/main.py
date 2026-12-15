@@ -16,10 +16,48 @@ from config import settings
 # Import routers
 from routers import email, auth, ai, utils, analytics
 
+_resources_initialized: bool = False
+
+
+async def prewarm_resources() -> dict[str, bool]:
+    """Pre-warm lazy backend clients and heavy modules on startup without external API calls."""
+    warmed = {
+        "supabase_client": False,
+        "ai_modules": False,
+        "knowledge_base": False,
+    }
+
+    try:
+        if settings.SUPABASE_URL and settings.SUPABASE_SERVICE_ROLE_KEY:
+            from services.supabase_service import get_admin_client
+            get_admin_client()
+            warmed["supabase_client"] = True
+    except Exception as exc:
+        print(f"   Warning: Supabase client pre-warm skipped: {exc}")
+
+    try:
+        from openai import AsyncOpenAI  # noqa: F401
+        import services.langgraph_agent  # noqa: F401
+        warmed["ai_modules"] = True
+    except Exception as exc:
+        print(f"   Warning: AI modules pre-warm skipped: {exc}")
+
+    try:
+        from Policy_Knowledge_Base import get_policy_knowledge_base
+        from services.rag_service import FAISS_AVAILABLE  # noqa: F401
+        await get_policy_knowledge_base()
+        warmed["knowledge_base"] = True
+    except Exception as exc:
+        print(f"   Warning: Knowledge base pre-warm skipped: {exc}")
+
+    return warmed
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application startup and shutdown events"""
+    global _resources_initialized
+
     # Startup
     print(" Interview Vault Python Backend starting...")
     print(f"   Environment: {settings.NODE_ENV}")
@@ -30,6 +68,10 @@ async def lifespan(app: FastAPI):
     for key, is_set in validation.items():
         status = "" if is_set else ""
         print(f"   {status} {key}: {'Found' if is_set else 'Missing'}")
+
+    warmed = await prewarm_resources()
+    _resources_initialized = True
+    print(f"   Pre-warmed resources: {warmed}")
     
     yield
     
@@ -70,7 +112,8 @@ async def health_check():
         "status": "healthy",
         "service": "interview-vault-python",
         "version": "1.0.0",
-        "environment": settings.NODE_ENV
+        "environment": settings.NODE_ENV,
+        "resources_initialized": _resources_initialized
     }
 
 
