@@ -66,6 +66,7 @@ export const getBackendHealthUrl = (): string => {
 console.log('🔧 API Configuration:');
 console.log('   Environment:', isLocalhost ? 'Development (Local)' : 'Production (Render)');
 console.log('   Base URL:', API_BASE_URL);
+console.log('   Wake-up Health URL:', getBackendHealthUrl());
 console.log('   Interview Questions Endpoint:', getApiEndpoint('generate-interview-questions'));
 
 export default API_BASE_URL;

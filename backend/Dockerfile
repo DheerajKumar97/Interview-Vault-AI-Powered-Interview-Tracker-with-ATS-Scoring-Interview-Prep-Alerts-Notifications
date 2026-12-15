@@ -4,6 +4,9 @@ FROM python:3.11-slim
 # Set the working directory in the container
 WORKDIR /app
 
+# Ensure Python logs flush immediately in Docker / Render Application Logs
+ENV PYTHONUNBUFFERED=1
+
 # Install uv - the fast Python package manager
 RUN pip install uv
 

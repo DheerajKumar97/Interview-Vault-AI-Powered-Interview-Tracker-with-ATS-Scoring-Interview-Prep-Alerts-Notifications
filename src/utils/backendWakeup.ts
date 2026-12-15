@@ -8,52 +8,27 @@ const RETRY_DELAY_MS = 5 * 1000;
 let inFlightWakeUp: Promise<boolean> | null = null;
 let lastHealthyAt = 0;
 
-function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.resolve();
-  }
-
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-
-    const onAbort = () => {
-      window.clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    };
-
-    signal?.addEventListener('abort', onAbort, { once: true });
+    window.setTimeout(resolve, ms);
   });
 }
 
 /**
  * Silently ping the backend /api/health endpoint with cold-start retries.
- * Deduplicates concurrent wake-up calls and never throws.
+ * Deduplicates concurrent wake-up calls, never aborts on component remount, and never throws.
  */
-export function wakeUpBackend(externalSignal?: AbortSignal): Promise<boolean> {
-  if (externalSignal?.aborted) {
-    return Promise.resolve(false);
-  }
-
+export function wakeUpBackend(): Promise<boolean> {
   if (inFlightWakeUp) {
     return inFlightWakeUp;
   }
 
   inFlightWakeUp = (async () => {
     const healthUrl = getBackendHealthUrl();
+    console.log('⚡ Waking up backend service:', healthUrl);
 
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-      if (externalSignal?.aborted) {
-        return false;
-      }
-
       const attemptController = new AbortController();
-      const onExternalAbort = () => attemptController.abort();
-      externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
-
       const timeoutId = window.setTimeout(() => {
         attemptController.abort();
       }, REQUEST_TIMEOUT_MS);
@@ -68,22 +43,29 @@ export function wakeUpBackend(externalSignal?: AbortSignal): Promise<boolean> {
 
         if (response.ok) {
           lastHealthyAt = Date.now();
+          console.log('✅ Backend service is active:', healthUrl);
           return true;
         }
 
-        console.debug(`Backend wake-up returned status ${response.status} (attempt ${attempt + 1})`);
-      } catch (error) {
-        if (externalSignal?.aborted) {
-          return false;
+        if (attempt < MAX_RETRIES) {
+          console.warn(
+            `⏳ Backend still waking up (attempt ${attempt + 1}/${MAX_RETRIES + 1}, status ${response.status}), retrying in 5s...`
+          );
         }
-        console.debug(`Backend wake-up attempt ${attempt + 1} failed:`, error);
+      } catch (error) {
+        if (attempt < MAX_RETRIES) {
+          console.warn(
+            `⏳ Backend still waking up (attempt ${attempt + 1}/${MAX_RETRIES + 1}), retrying in 5s...`
+          );
+        } else {
+          console.warn('⚠️ Backend wake-up attempts exhausted:', error);
+        }
       } finally {
         window.clearTimeout(timeoutId);
-        externalSignal?.removeEventListener('abort', onExternalAbort);
       }
 
-      if (attempt < MAX_RETRIES && !externalSignal?.aborted) {
-        await sleepWithAbort(RETRY_DELAY_MS, externalSignal);
+      if (attempt < MAX_RETRIES) {
+        await sleep(RETRY_DELAY_MS);
       }
     }
 
@@ -100,13 +82,11 @@ export function wakeUpBackend(externalSignal?: AbortSignal): Promise<boolean> {
  * only while the browser tab is visible.
  */
 export function startBackendKeepAlive(): () => void {
-  const lifecycleController = new AbortController();
-
-  void wakeUpBackend(lifecycleController.signal);
+  void wakeUpBackend();
 
   const intervalId = window.setInterval(() => {
     if (document.visibilityState === 'visible') {
-      void wakeUpBackend(lifecycleController.signal);
+      void wakeUpBackend();
     }
   }, KEEP_ALIVE_INTERVAL_MS);
 
@@ -115,14 +95,13 @@ export function startBackendKeepAlive(): () => void {
       document.visibilityState === 'visible' &&
       Date.now() - lastHealthyAt >= KEEP_ALIVE_INTERVAL_MS
     ) {
-      void wakeUpBackend(lifecycleController.signal);
+      void wakeUpBackend();
     }
   };
 
   document.addEventListener('visibilitychange', handleVisibilityChange);
 
   return () => {
-    lifecycleController.abort();
     window.clearInterval(intervalId);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
   };

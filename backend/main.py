@@ -33,14 +33,14 @@ async def prewarm_resources() -> dict[str, bool]:
             get_admin_client()
             warmed["supabase_client"] = True
     except Exception as exc:
-        print(f"   Warning: Supabase client pre-warm skipped: {exc}")
+        print(f"   Warning: Supabase client pre-warm skipped: {exc}", flush=True)
 
     try:
         from openai import AsyncOpenAI  # noqa: F401
         import services.langgraph_agent  # noqa: F401
         warmed["ai_modules"] = True
     except Exception as exc:
-        print(f"   Warning: AI modules pre-warm skipped: {exc}")
+        print(f"   Warning: AI modules pre-warm skipped: {exc}", flush=True)
 
     try:
         from Policy_Knowledge_Base import get_policy_knowledge_base
@@ -48,7 +48,7 @@ async def prewarm_resources() -> dict[str, bool]:
         await get_policy_knowledge_base()
         warmed["knowledge_base"] = True
     except Exception as exc:
-        print(f"   Warning: Knowledge base pre-warm skipped: {exc}")
+        print(f"   Warning: Knowledge base pre-warm skipped: {exc}", flush=True)
 
     return warmed
 
@@ -59,24 +59,24 @@ async def lifespan(app: FastAPI):
     global _resources_initialized
 
     # Startup
-    print(" Interview Vault Python Backend starting...")
-    print(f"   Environment: {settings.NODE_ENV}")
-    print(f"   Port: {settings.PORT}")
+    print(" Interview Vault Python Backend starting...", flush=True)
+    print(f"   Environment: {settings.NODE_ENV}", flush=True)
+    print(f"   Port: {settings.PORT}", flush=True)
     
     # Validate environment variables
     validation = settings.validate()
     for key, is_set in validation.items():
         status = "" if is_set else ""
-        print(f"   {status} {key}: {'Found' if is_set else 'Missing'}")
+        print(f"   {status} {key}: {'Found' if is_set else 'Missing'}", flush=True)
 
     warmed = await prewarm_resources()
     _resources_initialized = True
-    print(f"   Pre-warmed resources: {warmed}")
+    print(f"   Pre-warmed resources: {warmed}", flush=True)
     
     yield
     
     # Shutdown
-    print(" Interview Vault Python Backend shutting down...")
+    print(" Interview Vault Python Backend shutting down...", flush=True)
 
 
 # Create FastAPI app
