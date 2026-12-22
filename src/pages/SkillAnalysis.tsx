@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Upload, ArrowLeft, FileText, Building2, Lightbulb, Loader2, Key, MessageSquare } from "lucide-react";
 import Header from "@/components/Header";
+import CurrentAIModelBadge, { AIModelStatus } from "@/components/CurrentAIModelBadge";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "sonner";
 import { FuzzyLogicMatcher } from "@/utils/fuzzyMatcher";
@@ -57,6 +58,8 @@ const SkillAnalysis = () => {
     const [customApiKey, setCustomApiKey] = useState<string>("");
     const [showApiKeyInput, setShowApiKeyInput] = useState<boolean>(false);
     const [userId, setUserId] = useState<string | null>(null);
+    const [activeModel, setActiveModel] = useState<string | null>(null);
+    const [modelStatus, setModelStatus] = useState<AIModelStatus | null>(null);
 
     useEffect(() => {
         const initUser = async () => {
@@ -487,6 +490,7 @@ const SkillAnalysis = () => {
         }
 
         setGeneratingProjects(true);
+        setModelStatus("active");
         try {
             const selectedApp = applications.find(app => app.id === selectedCompanyId);
             if (!selectedApp || !selectedApp.job_description) {
@@ -512,6 +516,10 @@ const SkillAnalysis = () => {
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
 
+                if (errorData.code === "ALL_MODELS_FAILED" || response.status === 503) {
+                    setModelStatus("error");
+                }
+
                 if (errorData.requiresKey) {
                     setShowApiKeyInput(true);
                     toast.error(t("API limit reached or key missing. Please enter your own API key."));
@@ -523,6 +531,10 @@ const SkillAnalysis = () => {
 
             const data = await response.json();
             setProjectSuggestions(data.suggestions);
+            if (data.model) {
+                setActiveModel(data.model);
+            }
+            setModelStatus("active");
             toast.success(t("Project suggestions generated!"));
 
             // If custom key was used successfully, save it to backend
@@ -742,23 +754,30 @@ const SkillAnalysis = () => {
                             </div>
 
                             {activeTab === 'project-suggestions' && (
-                                <Button
-                                    onClick={generateProjectSuggestions}
-                                    disabled={!selectedCompanyId || generatingProjects}
-                                    className="bg-purple-600 hover:bg-purple-700 text-white whitespace-nowrap shadow-md hover:shadow-lg transition-all"
-                                >
-                                    {generatingProjects ? (
-                                        <>
-                                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                            Generating...
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Lightbulb className="mr-2 h-4 w-4" />
-                                            Get Suggestions
-                                        </>
-                                    )}
-                                </Button>
+                                <div className="flex flex-col items-stretch gap-2 w-full sm:w-auto sm:min-w-[240px] shrink-0">
+                                    <CurrentAIModelBadge
+                                        model={activeModel}
+                                        status={modelStatus}
+                                        isGenerating={generatingProjects}
+                                    />
+                                    <Button
+                                        onClick={generateProjectSuggestions}
+                                        disabled={!selectedCompanyId || generatingProjects}
+                                        className="bg-purple-600 hover:bg-purple-700 text-white whitespace-nowrap shadow-md hover:shadow-lg transition-all w-full"
+                                    >
+                                        {generatingProjects ? (
+                                            <>
+                                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                                Generating...
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Lightbulb className="mr-2 h-4 w-4" />
+                                                Get Suggestions
+                                            </>
+                                        )}
+                                    </Button>
+                                </div>
                             )}
                         </div>
 

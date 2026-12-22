@@ -1,9 +1,11 @@
 """
 AI Router - Handles AI-powered endpoints (interview questions, projects, chat)
 """
+import json
 import time
 import re
-from typing import Optional
+from collections import OrderedDict
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -19,6 +21,7 @@ from services.openai_model_manager import (
     USER_FRIENDLY_ALL_MODELS_FAILED,
     AllModelsFailedError,
     NonRetryableAIError,
+    get_current_model_status,
 )
 from services.supabase_service import get_admin_client
 from services.rag_service import search_user_context
@@ -184,6 +187,170 @@ async def clean_resume_text(raw_text: str) -> str:
         max_tokens=4000,
         operation="clean_resume"
     )
+
+
+class ExplainKpiRequest(BaseModel):
+    metricKey: str
+    title: str
+    value: Any
+    formulaHint: Optional[str] = None
+    context: Optional[dict] = None
+
+
+# In-memory TTL cache for fast repeat hover explanations (no sensitive user PII/prompts stored)
+_KPI_CACHE_TTL_SECONDS = 600
+_KPI_CACHE_MAX_SIZE = 256
+_kpi_explain_cache: "OrderedDict[str, tuple[float, dict[str, Any]]]" = OrderedDict()
+
+
+def _build_kpi_cache_key(request: ExplainKpiRequest) -> str:
+    ctx_serialized = json.dumps(request.context or {}, sort_keys=True, default=str)
+    return f"v2|{request.metricKey}|{request.title}|{request.value}|{request.formulaHint or ''}|{ctx_serialized}"
+
+
+def _clear_kpi_explain_cache() -> None:
+    """Clear KPI explanation cache (useful in tests)."""
+    _kpi_explain_cache.clear()
+
+
+@router.get("/ai-model")
+async def get_ai_model():
+    """Return the currently active OpenAI model and status without exposing config or fallback lists."""
+    try:
+        info = get_current_model_status()
+        return {
+            "success": True,
+            "model": info["model"],
+            "status": info["status"],
+        }
+    except ConfigurationError:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "success": False,
+                "model": None,
+                "status": "Error",
+                "message": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "code": "AI_CONFIGURATION_ERROR",
+            },
+        )
+
+
+@router.post("/explain-kpi")
+async def explain_kpi(request: ExplainKpiRequest):
+    """Generate a fast, concise AI explanation and derivation formula for a dashboard KPI or visual."""
+    if not request.title or not request.metricKey:
+        raise HTTPException(status_code=400, detail="metricKey and title are required")
+
+    cache_key = _build_kpi_cache_key(request)
+    now = time.monotonic()
+    cached_entry = _kpi_explain_cache.get(cache_key)
+    if cached_entry is not None:
+        expires_at, cached_payload = cached_entry
+        if now < expires_at:
+            _kpi_explain_cache.move_to_end(cache_key)
+            return {**cached_payload, "cached": True}
+        _kpi_explain_cache.pop(cache_key, None)
+
+    context_str = json.dumps(request.context or {}, ensure_ascii=False, default=str)
+    formula_hint = (request.formulaHint or "").strip()
+
+    system_prompt = (
+        "You are a concise analytics assistant inside Interview Vault, a personal job application tracker. "
+        "Always address the user as a job seeker tracking their own job applications (never refer to 'candidates'). "
+        "Explain the hovered KPI or chart datapoint clearly using ONLY the provided numbers, stage roll-ups, and formula hint. "
+        "Return ONLY valid JSON with exactly three keys: "
+        '"explanation" (1-2 crisp sentences explaining what this KPI means for the user\'s job search using the exact numbers), '
+        '"formula" (MUST include BOTH the named variable formula AND the substituted numbers AND final result, e.g. "(Shortlisted / Applied) × 100 = (12 / 18) × 100 = 66.7%" — never omit variable names), and '
+        '"breakdown" (array of 2-3 short plain strings explaining what each number represents including any stage roll-up counts from Context Data, and whenever × 100 is used explicitly state that multiplying by 100 converts the ratio into a percentage).'
+    )
+
+    user_prompt = (
+        f"KPI/Visual: {request.title}\n"
+        f"Metric Key: {request.metricKey}\n"
+        f"Current Value: {request.value}\n"
+        f"Verified Formula Hint: {formula_hint or 'Count or aggregate from application records'}\n"
+        f"Context Data: {context_str}"
+    )
+
+    try:
+        ai_result = await call_openai_api_with_metadata(
+            prompt=user_prompt,
+            system_prompt=system_prompt,
+            temperature=0.2,
+            max_tokens=260,
+            timeout=15.0,
+            json_mode=True,
+            operation="explain_kpi",
+        )
+
+        explanation = ""
+        formula = formula_hint
+        breakdown: list[str] = []
+        try:
+            parsed = json.loads((ai_result.value or "").strip())
+            if isinstance(parsed, dict):
+                explanation = str(parsed.get("explanation") or "").strip()
+                candidate_formula = str(parsed.get("formula") or "").strip()
+                if candidate_formula:
+                    # Guardrail: always preserve named variable formula if model returned bare numbers
+                    if formula_hint and not re.search(r"[A-Za-z]", candidate_formula):
+                        formula = formula_hint
+                    else:
+                        formula = candidate_formula
+                raw_breakdown = parsed.get("breakdown")
+                if isinstance(raw_breakdown, list):
+                    breakdown = [
+                        str(item).strip()
+                        for item in raw_breakdown
+                        if isinstance(item, (str, int, float)) and str(item).strip()
+                    ][:4]
+        except json.JSONDecodeError:
+            explanation = (ai_result.value or "").strip()[:260]
+
+        if not explanation:
+            explanation = f"{request.title} currently reflects a value of {request.value} based on your tracked applications."
+
+        payload = {
+            "success": True,
+            "explanation": explanation,
+            "formula": formula,
+            "breakdown": breakdown,
+            "model": ai_result.model,
+        }
+
+        _kpi_explain_cache[cache_key] = (now + _KPI_CACHE_TTL_SECONDS, payload)
+        _kpi_explain_cache.move_to_end(cache_key)
+        while len(_kpi_explain_cache) > _KPI_CACHE_MAX_SIZE:
+            _kpi_explain_cache.popitem(last=False)
+
+        return {**payload, "cached": False}
+
+    except AllModelsFailedError as e:
+        return JSONResponse(status_code=503, content=e.to_api_response())
+    except NonRetryableAIError as e:
+        return JSONResponse(status_code=e.status_code or 500, content=e.to_api_response())
+    except ConfigurationError:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "error": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "code": "AI_CONFIGURATION_ERROR",
+            },
+        )
+    except Exception as e:
+        print(f" Error explaining KPI: {str(e)}", flush=True)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "error": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "code": "KPI_EXPLAIN_ERROR",
+            },
+        )
 
 
 @router.post("/generate-interview-questions")

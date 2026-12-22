@@ -459,6 +459,32 @@ def _to_non_retryable_error(operation: str, classification: ErrorClassification)
 # Shared OpenAI client cache keyed by API key
 _shared_client: Optional[AsyncOpenAI] = None
 _shared_client_key: Optional[str] = None
+_last_active_model: Optional[str] = None
+_model_status: str = "Active"
+
+
+def get_current_active_model() -> str:
+    """
+    Return the currently active OpenAI chat model.
+    Defaults to the primary configured model and updates when a fallback model succeeds.
+    """
+    models = settings.get_openai_models()
+    if _last_active_model and _last_active_model in models:
+        return _last_active_model
+    return models[0]
+
+
+def get_current_model_status() -> dict[str, Any]:
+    """Return the active model name and current status ('Active' | 'Switching' | 'Error')."""
+    model = get_current_active_model()
+    return {"model": model, "status": _model_status}
+
+
+def reset_active_model() -> None:
+    """Reset the tracked active model and status (useful in tests)."""
+    global _last_active_model, _model_status
+    _last_active_model = None
+    _model_status = "Active"
 
 
 def get_openai_client(api_key: Optional[str] = None) -> AsyncOpenAI:
@@ -549,11 +575,15 @@ async def execute_with_model_fallback(
     model_list = _resolve_models(models)
     total_models = len(model_list)
     attempts: list[ModelAttemptRecord] = []
+    global _last_active_model, _model_status
 
     for idx, model in enumerate(model_list):
         attempt_number = idx + 1
         has_next_model = idx < total_models - 1
         retry_number = 0
+
+        if idx > 0:
+            _model_status = "Switching"
 
         while True:
             _log_attempt_start(operation, attempt_number, total_models, model, retry_number)
@@ -563,6 +593,8 @@ async def execute_with_model_fallback(
                 value = await fn(model)
                 duration_ms = int((time.perf_counter() - started_at) * 1000)
                 fallback_triggered = idx > 0
+                _last_active_model = model
+                _model_status = "Active"
                 _log_attempt_success(operation, model, attempt_number, duration_ms, fallback_triggered)
                 return ModelExecutionResult(
                     value=value,
@@ -607,6 +639,8 @@ async def execute_with_model_fallback(
 
                 if classification.should_fallback:
                     action = "Moving to fallback." if has_next_model else "No fallback models remaining."
+                    if has_next_model:
+                        _model_status = "Switching"
                     attempts.append(
                         ModelAttemptRecord(
                             operation=operation,
@@ -632,6 +666,7 @@ async def execute_with_model_fallback(
                     break
 
                 # Non-retryable / non-fallback error
+                _model_status = "Active"
                 attempts.append(
                     ModelAttemptRecord(
                         operation=operation,
@@ -656,6 +691,7 @@ async def execute_with_model_fallback(
                 )
                 raise _to_non_retryable_error(operation, classification) from exc
 
+    _model_status = "Error"
     logger.error(
         f"[AI] [{operation}] All {total_models} configured models failed. "
         f"attempts={len(attempts)}"
@@ -683,11 +719,15 @@ async def execute_stream_with_model_fallback(
     model_list = _resolve_models(models)
     total_models = len(model_list)
     attempts: list[ModelAttemptRecord] = []
+    global _last_active_model, _model_status
 
     for idx, model in enumerate(model_list):
         attempt_number = idx + 1
         has_next_model = idx < total_models - 1
         retry_number = 0
+
+        if idx > 0:
+            _model_status = "Switching"
 
         while True:
             _log_attempt_start(operation, attempt_number, total_models, model, retry_number)
@@ -700,6 +740,8 @@ async def execute_stream_with_model_fallback(
                     if not output_started:
                         output_started = True
                         duration_ms = int((time.perf_counter() - started_at) * 1000)
+                        _last_active_model = model
+                        _model_status = "Active"
                         _log_attempt_success(
                             operation, model, attempt_number, duration_ms, fallback_triggered=idx > 0
                         )
@@ -749,6 +791,8 @@ async def execute_stream_with_model_fallback(
 
                 if classification.should_fallback:
                     action = "Moving to fallback." if has_next_model else "No fallback models remaining."
+                    if has_next_model:
+                        _model_status = "Switching"
                     attempts.append(
                         ModelAttemptRecord(
                             operation=operation,
@@ -797,6 +841,7 @@ async def execute_stream_with_model_fallback(
                 )
                 raise _to_non_retryable_error(operation, classification) from exc
 
+    _model_status = "Error"
     logger.error(
         f"[AI] [{operation}] All {total_models} configured models failed for stream. "
         f"attempts={len(attempts)}"

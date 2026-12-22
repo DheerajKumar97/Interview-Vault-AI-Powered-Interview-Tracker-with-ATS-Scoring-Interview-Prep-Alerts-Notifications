@@ -29,6 +29,7 @@ from services.openai_model_manager import (
     execute_embedding,
     execute_stream_with_model_fallback,
     execute_with_model_fallback,
+    reset_active_model,
     reset_openai_client,
     sanitize_error_text,
 )
@@ -542,6 +543,180 @@ class TestFastAPIEndpointsNoIntermediateErrors(unittest.IsolatedAsyncioTestCase)
         self.assertEqual(body["queryType"], "llm_powered")
         self.assertIn("Interview Vault helps track your job applications.", body["response"])
         self.assertNotIn("deprecated", body["response"].lower())
+
+    async def test_get_ai_model_returns_primary_and_updates_on_fallback(self):
+        reset_active_model()
+        with patch.dict(os.environ, {"OPEN_AI_MODEL": json.dumps(TEST_MODELS)}):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                initial_resp = await client.get("/api/ai-model")
+
+            self.assertEqual(initial_resp.status_code, 200)
+            initial_body = initial_resp.json()
+            self.assertEqual(
+                initial_body,
+                {"success": True, "model": "gpt-4o-mini", "status": "Active"},
+            )
+            # Ensure fallback list and sensitive details are never exposed
+            self.assertNotIn("gpt-6-luna", json.dumps(initial_body))
+
+            async def fn(model: str):
+                if model in ("gpt-4o-mini", "gpt-6-luna"):
+                    raise _make_status_error(
+                        openai.NotFoundError,
+                        "Model deprecated",
+                        404,
+                        code="model_deprecated",
+                    )
+                return f"ok:{model}"
+
+            await execute_with_model_fallback(fn, operation="test_active_model_update", models=TEST_MODELS)
+
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                updated_resp = await client.get("/api/ai-model")
+
+            self.assertEqual(updated_resp.status_code, 200)
+            updated_body = updated_resp.json()
+            self.assertEqual(
+                updated_body,
+                {"success": True, "model": "gpt-5.6-luna", "status": "Active"},
+            )
+            self.assertNotIn("gpt-4o-mini", json.dumps(updated_body))
+
+            # Verify status transitions to 'Error' when all models fail
+            async def always_fail(model: str):
+                raise _make_status_error(
+                    openai.NotFoundError,
+                    f"Model {model} unavailable",
+                    404,
+                    code="model_not_found",
+                )
+
+            with self.assertRaises(AllModelsFailedError):
+                await execute_with_model_fallback(always_fail, operation="test_error_status", models=TEST_MODELS)
+
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                error_resp = await client.get("/api/ai-model")
+
+            self.assertEqual(error_resp.status_code, 200)
+            self.assertEqual(error_resp.json()["status"], "Error")
+
+            # Verify status recovers to 'Active' on subsequent success
+            async def succeed_primary(model: str):
+                return f"ok:{model}"
+
+            await execute_with_model_fallback(succeed_primary, operation="test_recover_status", models=TEST_MODELS)
+
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                recovered_resp = await client.get("/api/ai-model")
+
+            self.assertEqual(recovered_resp.status_code, 200)
+            self.assertEqual(
+                recovered_resp.json(),
+                {"success": True, "model": "gpt-4o-mini", "status": "Active"},
+            )
+
+    async def test_explain_kpi_fallback_and_cache(self):
+        from routers.ai import _clear_kpi_explain_cache
+
+        _clear_kpi_explain_cache()
+        mock_client = MagicMock()
+
+        async def fake_create(**kwargs):
+            if kwargs["model"] == "gpt-4o-mini":
+                raise _make_status_error(
+                    openai.NotFoundError,
+                    "Model deprecated",
+                    404,
+                    code="model_deprecated",
+                )
+            return _make_chat_completion(
+                json.dumps(
+                    {
+                        "explanation": "You progressed to HR screening or beyond on 40% of your applications.",
+                        "formula": "(8 / 20) × 100 = 40.0%",
+                        "breakdown": [
+                            "8 = applications that reached HR Screening or later",
+                            "20 = total applications submitted",
+                            "× 100 converts the ratio into a percentage (%)",
+                        ],
+                    }
+                )
+            )
+
+        mock_client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+        payload = {
+            "metricKey": "conv_response_rate",
+            "title": "Response Rate",
+            "value": "40%",
+            "formulaHint": "(Progressed / Applied) × 100 = (8 / 20) × 100 = 40%",
+            "context": {"numerator": 8, "denominator": 20},
+        }
+
+        with patch("services.openai_model_manager.get_openai_client", return_value=mock_client):
+            with patch.dict(os.environ, {"OPEN_AI_MODEL": json.dumps(TEST_MODELS)}):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                ) as client:
+                    first = await client.post("/api/explain-kpi", json=payload)
+                    second = await client.post("/api/explain-kpi", json=payload)
+
+        self.assertEqual(first.status_code, 200)
+        first_body = first.json()
+        self.assertTrue(first_body["success"])
+        self.assertFalse(first_body["cached"])
+        self.assertEqual(first_body["model"], "gpt-6-luna")
+        self.assertNotIn("deprecated", json.dumps(first_body).lower())
+        self.assertIn("40%", first_body["explanation"])
+        # Guardrail preserves named variable formula even when model omits names
+        self.assertEqual(first_body["formula"], payload["formulaHint"])
+        self.assertEqual(len(first_body["breakdown"]), 3)
+
+        # Second identical request hits in-memory cache without another OpenAI call
+        self.assertEqual(second.status_code, 200)
+        self.assertTrue(second.json()["cached"])
+        self.assertEqual(mock_client.chat.completions.create.await_count, 2)
+
+    async def test_explain_kpi_all_models_failed_clean_503(self):
+        from routers.ai import _clear_kpi_explain_cache
+
+        _clear_kpi_explain_cache()
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(
+            side_effect=_make_status_error(
+                openai.NotFoundError,
+                "Model unavailable",
+                404,
+                code="model_not_found",
+            )
+        )
+
+        payload = {
+            "metricKey": "kpi_total_applications",
+            "title": "Total Applications",
+            "value": 12,
+            "formulaHint": "COUNT(applications) = 12",
+        }
+
+        with patch("services.openai_model_manager.get_openai_client", return_value=mock_client):
+            with patch.dict(os.environ, {"OPEN_AI_MODEL": json.dumps(TEST_MODELS)}):
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                ) as client:
+                    resp = await client.post("/api/explain-kpi", json=payload)
+
+        self.assertEqual(resp.status_code, 503)
+        body = resp.json()
+        self.assertEqual(body["code"], "ALL_MODELS_FAILED")
+        self.assertEqual(body["message"], USER_FRIENDLY_ALL_MODELS_FAILED)
 
 
 if __name__ == "__main__":

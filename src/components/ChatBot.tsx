@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { MessageCircle, X, Send, Loader2, Maximize2, Minimize2, Trash2, Globe } from 'lucide-react';
+import { X, Send, Loader2, Maximize2, Minimize2, Trash2, Globe } from 'lucide-react';
+import chatbotAvatar from '@/assets/chatbot-avatar.png';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
@@ -630,13 +631,24 @@ export default function ChatBot() {
         <>
             {/* Floating Chat Button */}
             {!isOpen && (
-                <Button
-                    onClick={() => setIsOpen(true)}
-                    className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg bg-gradient-to-r from-purple-600 to-purple-700 hover:from-purple-700 hover:to-purple-800 transition-all duration-300 hover:scale-110 z-50"
-                    aria-label="Open chat"
-                >
-                    <MessageCircle className="h-6 w-6" />
-                </Button>
+                <div className="fixed bottom-6 right-6 z-50 flex items-center justify-center">
+                    <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-tr from-blue-500 via-purple-500 to-indigo-500 animate-chatbot-pulse-ring"
+                    />
+                    <Button
+                        onClick={() => setIsOpen(true)}
+                        className="relative h-[68px] w-[68px] p-[3px] rounded-full overflow-hidden shadow-xl ring-2 ring-purple-400/70 bg-gradient-to-br from-blue-600 via-purple-600 to-indigo-700 hover:scale-110 transition-transform duration-300 animate-chatbot-vibrate"
+                        aria-label="Open AI Assistant chat"
+                        title="Chat with Interview Vault AI"
+                    >
+                        <img
+                            src={chatbotAvatar}
+                            alt="Interview Vault AI Assistant"
+                            className="h-full w-full rounded-full object-cover object-center bg-white"
+                        />
+                    </Button>
+                </div>
             )}
 
             {/* Chat Window */}
@@ -650,7 +662,11 @@ export default function ChatBot() {
                     {/* Header */}
                     <div className="flex items-center justify-between p-4 border-b bg-gradient-to-r from-purple-600 to-purple-700 text-white rounded-t-lg">
                         <div className="flex items-center gap-2">
-                            <MessageCircle className="h-5 w-5" />
+                            <img
+                                src={chatbotAvatar}
+                                alt="Interview Vault AI Assistant"
+                                className="h-9 w-9 rounded-full object-cover object-center bg-white ring-2 ring-white/60"
+                            />
                             <h3 className="font-semibold text-lg">Chat With Interview Vault</h3>
                         </div>
                         <div className="flex items-center gap-1">

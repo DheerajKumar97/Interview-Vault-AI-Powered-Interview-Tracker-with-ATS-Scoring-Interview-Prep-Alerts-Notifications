@@ -1,24 +1,47 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { useNavigate } from "react-router-dom";
-import dashboardBg from "@/assets/dashboard-bg.jpg";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { KpiCard } from "@/components/KpiCard";
-import { API_BASE_URL } from '../config/api';
+import AiKpiInsightBox from "@/components/AiKpiInsightBox";
+import ViewportChartTooltip from "@/components/ViewportChartTooltip";
+import {
+  Tooltip as UiTooltip,
+  TooltipContent as UiTooltipContent,
+  TooltipProvider as UiTooltipProvider,
+  TooltipTrigger as UiTooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { API_BASE_URL } from "../config/api";
 import { Button } from "@/components/ui/button";
-
-
 import { supabase } from "@/integrations/supabase/client";
 import Header from "@/components/Header";
 import {
   BarChart3,
-  TrendingUp,
-  Users,
-  FileText,
-  ArrowLeft,
+  Briefcase,
   Building2,
+  Calendar,
+  CheckCircle2,
+  ChevronsUpDown,
   Eye,
+  FileText,
+  Filter,
+  Gift,
+  Layers,
   Mail,
+  MapPin,
+  RotateCcw,
+  Target,
+  TrendingUp,
+  Trophy,
+  UserCheck,
+  Users,
+  XCircle,
+  ArrowLeft,
 } from "lucide-react";
 import {
   Dialog,
@@ -37,9 +60,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import html2canvas from "html2canvas";
-import jsPDF from "jspdf";
 import {
+  Area,
+  AreaChart,
   BarChart,
   Bar,
   XAxis,
@@ -50,161 +73,180 @@ import {
   PieChart,
   Pie,
   Cell,
-  LineChart,
-  Line,
   Legend,
+  LabelList,
 } from "recharts";
 import { toast } from "sonner";
 
-interface DashboardData {
-  totalApplications: number;
-  statusCounts: Record<string, number>;
-  statusCompanies: Record<string, string[]>;
-  statusApplications: Record<string, any[]>; // Store full application details for tooltips
-  companyCounts: Record<string, number>;
-  companyDetails: Record<string, any>; // Store company details for tooltips
-  funnelData: any[];
-  timelineData: any[];
-}
+type DatePreset = "all" | "30d" | "3m" | "6m" | "12m" | "ytd" | "custom";
 
-interface AnalyticsData {
-  stageConversionRates: {
-    applied: number;
-    progressed: number;
-    shortlisted: number;
-    interviewed: number;
-    selected: number;
-    offers: number;
-    response_rate: number;
-    shortlist_rate: number;
-    interview_rate: number;
-    selection_rate: number;
-    offer_rate: number;
-    overall_success_rate: number;
+interface ApplicationRecord {
+  id: string;
+  current_status: string;
+  applied_date: string | null;
+  job_title: string | null;
+  company_id: string | null;
+  name: string | null;
+  industry: string | null;
+  company_size: string | null;
+  location: string | null;
+  ats_score: number | string | null;
+  company_website?: string | null;
+  hr_name: string | null;
+  hr_phone: string | null;
+  hr_linkedin?: string | null;
+  companies?: {
+    name?: string | null;
+    industry?: string | null;
+    company_size?: string | null;
+    location?: string | null;
+    hr_name?: string | null;
+    hr_phone?: string | null;
+    hr_linkedin?: string | null;
   } | null;
-  byIndustry: Array<{
-    industry: string;
-    total_apps: number;
-    responses: number;
-    interviews: number;
-    offers: number;
-    response_rate: number;
-    interview_rate: number;
-    offer_rate: number;
-  }>;
-  byDayOfWeek: Array<{
-    day_of_week: string;
-    day_num: number;
-    applications: number;
-    responses: number;
-    interviews: number;
-    offers: number;
-    response_rate: number;
-    interview_rate: number;
-  }>;
-  timeToHire: Array<{
-    transition: string;
-    avg_days: number;
-    median_days: number;
-    min_days: number;
-    max_days: number;
-    sample_size: number;
-  }>;
-  byCompanySize: Array<{
-    company_size: string;
-    total_apps: number;
-    interviews: number;
-    offers: number;
-    interview_rate: number;
-    offer_rate: number;
-  }>;
-  atsCorrelation: Array<{
-    score_range: string;
-    total_apps: number;
-    interviews: number;
-    offers: number;
-    interview_rate: number;
-    offer_rate: number;
-  }>;
 }
 
-const COLORS = {
-  "HR Screening Done": "hsl(217 91% 60%)", // Blue
-  "Shortlisted": "hsl(280 65% 60%)", // Purple
-  "Interview Scheduled": "hsl(280 65% 60%)", // Purple
-  "Interview Rescheduled": "hsl(280 65% 60%)", // Purple
-  "Selected": "hsl(142 71% 45%)", // Green
-  "Offer Released": "hsl(142 71% 45%)", // Green
-  "Rejected": "hsl(0 84.2% 60.2%)", // Red
-  "Ghosted": "hsl(0 0% 45%)", // Gray
+const COLORS: Record<string, string> = {
+  "HR Screening Done": "#2563EB",
+  Shortlisted: "#8B5CF6",
+  "Interview Scheduled": "#9333EA",
+  "Interview Rescheduled": "#7C3AED",
+  Selected: "#16A34A",
+  "Offer Released": "#10B981",
+  Rejected: "#EF4444",
+  Ghosted: "#6B7280",
+  APPLIED: "#64748B",
 };
 
-const getStatusColor = (status: string) => {
-  if (status === "HR Screening Done") return "hsl(217 91% 60%)"; // Blue
-  if (["Shortlisted", "Interview Scheduled", "Interview Rescheduled"].includes(status)) return "hsl(280 65% 60%)"; // Purple
-  if (["Selected", "Offer Released"].includes(status)) return "hsl(142 71% 45%)"; // Green
-  if (status === "Rejected") return "hsl(0 84.2% 60.2%)"; // Red
-  if (status === "Ghosted") return "hsl(0 0% 45%)"; // Gray
-  return "hsl(210 40% 96.1%)"; // Muted
+const SHORT_STATUS_LABELS: Record<string, string> = {
+  "HR Screening Done": "HR Screening",
+  Shortlisted: "Shortlisted",
+  "Interview Scheduled": "Interview",
+  "Interview Rescheduled": "Rescheduled",
+  Selected: "Selected",
+  "Offer Released": "Offers",
+  Rejected: "Rejected",
+  Ghosted: "Ghosted",
+  APPLIED: "Applied",
+};
+
+const SIZE_SORT_ORDER: Record<string, number> = {
+  "Startup (1-50)": 1,
+  "Small (51-200)": 2,
+  "Small Scale": 2,
+  "Medium (201-1000)": 3,
+  "Mid Scale": 3,
+  "Large (1001-5000)": 4,
+  "Large Scale": 4,
+  Large: 5,
+  "Enterprise (5000+)": 6,
+  Unknown: 99,
+};
+
+const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const SHORT_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+const PROGRESSED_STATUSES = [
+  "HR Screening Done",
+  "Shortlisted",
+  "Interview Scheduled",
+  "Interview Rescheduled",
+  "Selected",
+  "Offer Released",
+];
+const SHORTLISTED_STATUSES = [
+  "Shortlisted",
+  "Interview Scheduled",
+  "Interview Rescheduled",
+  "Selected",
+  "Offer Released",
+];
+const INTERVIEWED_STATUSES = [
+  "Interview Scheduled",
+  "Interview Rescheduled",
+  "Selected",
+  "Offer Released",
+];
+const SELECTED_STATUSES = ["Selected", "Offer Released"];
+
+const getCompanyKey = (app: ApplicationRecord): string =>
+  app.company_id || app.companies?.name || app.name || "Unknown";
+
+const getCompanyName = (app: ApplicationRecord): string =>
+  (app.companies?.name || app.name || "Unknown").trim();
+
+const getIndustry = (app: ApplicationRecord): string =>
+  (app.companies?.industry || app.industry || "").trim();
+
+const getRole = (app: ApplicationRecord): string => (app.job_title || "").trim();
+
+const getLocation = (app: ApplicationRecord): string =>
+  (app.location || app.companies?.location || "").trim();
+
+const getCompanySize = (app: ApplicationRecord): string =>
+  (app.companies?.company_size || app.company_size || "Unknown").trim();
+
+const normalizeDateKey = (raw: string | null | undefined): string | null => {
+  if (!raw) return null;
+  const isoMatch = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10);
+};
+
+const toUtcMidnightMs = (dateKey: string): number => {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+};
+
+const formatMonthYear = (dateKey: string): string => {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  return dt.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+};
+
+const formatShortDate = (dateKey: string): string => {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  return dt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 };
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const [data, setData] = useState<DashboardData>({
-    totalApplications: 0,
-    statusCounts: {},
-    statusCompanies: {},
-    statusApplications: {},
-    companyCounts: {},
-    companyDetails: {},
-    funnelData: [],
-    timelineData: [],
-  });
-  const [companies, setCompanies] = useState<{ id: string; name: string }[]>([]);
-  const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
+  const [allApplications, setAllApplications] = useState<ApplicationRecord[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Filter states
+  const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
+  const [datePreset, setDatePreset] = useState<DatePreset>("all");
+  const [customStartDate, setCustomStartDate] = useState<string>("");
+  const [customEndDate, setCustomEndDate] = useState<string>("");
+  const [datePopoverOpen, setDatePopoverOpen] = useState(false);
+  const [selectedIndustries, setSelectedIndustries] = useState<string[]>([]);
+  const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+  const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
+
+  // Email digest modal states
   const [digestDialogOpen, setDigestDialogOpen] = useState(false);
   const [selectedFrequency, setSelectedFrequency] = useState<string>("");
   const [selectedHour, setSelectedHour] = useState<string>("9");
   const [selectedMinute, setSelectedMinute] = useState<string>("00");
   const [selectedPeriod, setSelectedPeriod] = useState<string>("AM");
-  const [analyticsData, setAnalyticsData] = useState<AnalyticsData>({
-    stageConversionRates: null,
-    byIndustry: [],
-    byDayOfWeek: [],
-    timeToHire: [],
-    byCompanySize: [],
-    atsCorrelation: []
-  });
-  const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
   useEffect(() => {
-    fetchCompanies();
+    fetchAllApplications();
   }, []);
 
-  useEffect(() => {
-    fetchDashboardData();
-    fetchAnalyticsData();
-  }, [selectedCompanies]);
-
-  const fetchCompanies = async () => {
-    try {
-      const { data, error } = await supabase
-        .from("companies")
-        .select("id, name")
-        .order("name");
-
-      if (error) throw error;
-      setCompanies(data || []);
-    } catch (error: any) {
-      console.error(error);
-    }
-  };
-
-  const fetchDashboardData = async () => {
+  const fetchAllApplications = async () => {
     setLoading(true);
     try {
-      let query = supabase
+      const { data: applications, error } = await supabase
         .from("applications")
         .select(`
           id,
@@ -215,6 +257,8 @@ const Dashboard = () => {
           name,
           industry,
           company_size,
+          location,
+          ats_score,
           company_website,
           hr_name,
           hr_phone,
@@ -223,105 +267,15 @@ const Dashboard = () => {
             name,
             industry,
             company_size,
+            location,
             hr_name,
             hr_phone,
             hr_linkedin
           )
         `);
 
-      if (selectedCompanies.length > 0) {
-        query = query.in("company_id", selectedCompanies);
-      }
-
-      const { data: applications, error } = await query;
-
       if (error) throw error;
-
-      // Calculate metrics
-      const statusCounts: Record<string, number> = {};
-      const statusCompanies: Record<string, string[]> = {};
-      const statusApplications: Record<string, any[]> = {};
-      const companyCounts: Record<string, number> = {};
-      const companyDetails: Record<string, any> = {};
-
-      applications?.forEach((app) => {
-        statusCounts[app.current_status] = (statusCounts[app.current_status] || 0) + 1;
-
-        if (!statusCompanies[app.current_status]) {
-          statusCompanies[app.current_status] = [];
-        }
-        if (!statusApplications[app.current_status]) {
-          statusApplications[app.current_status] = [];
-        }
-
-        const companyName = app.companies?.name || app.name;
-        if (!statusCompanies[app.current_status].includes(companyName)) {
-          statusCompanies[app.current_status].push(companyName);
-        }
-        statusApplications[app.current_status].push(app);
-
-        companyCounts[companyName] = (companyCounts[companyName] || 0) + 1;
-
-        // Store company details
-        if (!companyDetails[companyName]) {
-          companyDetails[companyName] = {
-            name: companyName,
-            industry: app.companies?.industry || app.industry || "N/A",
-            company_size: app.companies?.company_size || app.company_size || "N/A",
-            hr_name: app.companies?.hr_name || app.hr_name || "N/A",
-            hr_phone: app.companies?.hr_phone || app.hr_phone || "N/A",
-            applications: []
-          };
-        }
-        companyDetails[companyName].applications.push(app);
-      });
-
-      // Funnel data
-      const statuses = [
-        "HR Screening Done",
-        "Shortlisted",
-        "Interview Scheduled",
-        "Interview Rescheduled",
-        "Selected",
-        "Offer Released",
-        "Rejected",
-        "Ghosted",
-      ];
-
-      const funnelData = statuses.map((status) => ({
-        name: status,
-        count: statusCounts[status] || 0,
-      }));
-
-      // Timeline data (monthly aggregation)
-      const timelineMap: Record<string, number> = {};
-      applications?.forEach((app) => {
-        const month = new Date(app.applied_date).toLocaleDateString("en-US", {
-          year: "numeric",
-          month: "short",
-        });
-        timelineMap[month] = (timelineMap[month] || 0) + 1;
-      });
-
-      const timelineData = Object.entries(timelineMap)
-        .map(([month, count]) => ({ month, count }))
-        .sort((a, b) => new Date(a.month).getTime() - new Date(b.month).getTime());
-
-      console.log("Dashboard applications debug", {
-        sampleApplications: applications?.slice(0, 5),
-        statusApplicationsHRScreening: statusApplications["HR Screening Done"]?.slice(0, 5),
-      });
-
-      setData({
-        totalApplications: applications?.length || 0,
-        statusCounts,
-        statusCompanies,
-        statusApplications,
-        companyCounts,
-        companyDetails,
-        funnelData,
-        timelineData,
-      });
+      setAllApplications((applications || []) as ApplicationRecord[]);
     } catch (error: any) {
       toast.error("Failed to fetch dashboard data");
       console.error(error);
@@ -330,67 +284,429 @@ const Dashboard = () => {
     }
   };
 
-  const fetchAnalyticsData = async () => {
-    setAnalyticsLoading(true);
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        setAnalyticsLoading(false);
-        return;
+  // Dynamic filter options built from loaded applications
+  const filterOptions = useMemo(() => {
+    const companyMap = new Map<string, string>();
+    const industries = new Set<string>();
+    const roles = new Set<string>();
+    const locations = new Set<string>();
+    let minDateKey: string | null = null;
+    let maxDateKey: string | null = null;
+
+    allApplications.forEach((app) => {
+      companyMap.set(getCompanyKey(app), getCompanyName(app));
+      const ind = getIndustry(app);
+      if (ind) industries.add(ind);
+      const role = getRole(app);
+      if (role) roles.add(role);
+      const loc = getLocation(app);
+      if (loc) locations.add(loc);
+      const dateKey = normalizeDateKey(app.applied_date);
+      if (dateKey) {
+        if (!minDateKey || dateKey < minDateKey) minDateKey = dateKey;
+        if (!maxDateKey || dateKey > maxDateKey) maxDateKey = dateKey;
+      }
+    });
+
+    const companyOptions = Array.from(companyMap.entries())
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+
+    const allDateSpanLabel =
+      minDateKey && maxDateKey
+        ? minDateKey.slice(0, 7) === maxDateKey.slice(0, 7)
+          ? formatMonthYear(minDateKey)
+          : `${formatMonthYear(minDateKey)} – ${formatMonthYear(maxDateKey)}`
+        : "All Dates";
+
+    return {
+      companyOptions,
+      industryOptions: Array.from(industries)
+        .sort((a, b) => a.localeCompare(b))
+        .map((ind) => ({ value: ind, label: ind })),
+      roleOptions: Array.from(roles)
+        .sort((a, b) => a.localeCompare(b))
+        .map((role) => ({ value: role, label: role })),
+      locationOptions: Array.from(locations)
+        .sort((a, b) => a.localeCompare(b))
+        .map((loc) => ({ value: loc, label: loc })),
+      allDateSpanLabel,
+    };
+  }, [allApplications]);
+
+  const activeDateRange = useMemo((): { startMs: number | null; endMs: number | null; label: string } => {
+    if (datePreset === "all") {
+      return { startMs: null, endMs: null, label: filterOptions.allDateSpanLabel };
+    }
+    if (datePreset === "custom") {
+      const startMs = customStartDate ? toUtcMidnightMs(customStartDate) : null;
+      const endMs = customEndDate ? toUtcMidnightMs(customEndDate) : null;
+      if (customStartDate && customEndDate) {
+        return {
+          startMs,
+          endMs,
+          label: `${formatShortDate(customStartDate)} – ${formatShortDate(customEndDate)}`,
+        };
+      }
+      if (customStartDate) {
+        return { startMs, endMs, label: `From ${formatShortDate(customStartDate)}` };
+      }
+      if (customEndDate) {
+        return { startMs, endMs, label: `Until ${formatShortDate(customEndDate)}` };
+      }
+      return { startMs: null, endMs: null, label: filterOptions.allDateSpanLabel };
+    }
+
+    const now = new Date();
+    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const start = new Date(todayUtc);
+    let label = "All Dates";
+
+    if (datePreset === "30d") {
+      start.setUTCDate(start.getUTCDate() - 30);
+      label = "Last 30 Days";
+    } else if (datePreset === "3m") {
+      start.setUTCMonth(start.getUTCMonth() - 3);
+      label = "Last 3 Months";
+    } else if (datePreset === "6m") {
+      start.setUTCMonth(start.getUTCMonth() - 6);
+      label = "Last 6 Months";
+    } else if (datePreset === "12m") {
+      start.setUTCFullYear(start.getUTCFullYear() - 1);
+      label = "Last 12 Months";
+    } else if (datePreset === "ytd") {
+      start.setUTCMonth(0, 1);
+      label = "This Year";
+    }
+
+    return { startMs: start.getTime(), endMs: todayUtc, label };
+  }, [datePreset, customStartDate, customEndDate, filterOptions.allDateSpanLabel]);
+
+  const hasActiveFilters =
+    selectedCompanies.length > 0 ||
+    datePreset !== "all" ||
+    customStartDate !== "" ||
+    customEndDate !== "" ||
+    selectedIndustries.length > 0 ||
+    selectedRoles.length > 0 ||
+    selectedLocations.length > 0;
+
+  const handleResetFilters = () => {
+    setSelectedCompanies([]);
+    setDatePreset("all");
+    setCustomStartDate("");
+    setCustomEndDate("");
+    setSelectedIndustries([]);
+    setSelectedRoles([]);
+    setSelectedLocations([]);
+  };
+
+  // Filtered applications (instant client-side recomputation)
+  const filteredApplications = useMemo(() => {
+    return allApplications.filter((app) => {
+      if (selectedCompanies.length > 0 && !selectedCompanies.includes(getCompanyKey(app))) {
+        return false;
+      }
+      if (selectedIndustries.length > 0 && !selectedIndustries.includes(getIndustry(app))) {
+        return false;
+      }
+      if (selectedRoles.length > 0 && !selectedRoles.includes(getRole(app))) {
+        return false;
+      }
+      if (selectedLocations.length > 0 && !selectedLocations.includes(getLocation(app))) {
+        return false;
+      }
+      if (activeDateRange.startMs !== null || activeDateRange.endMs !== null) {
+        const dateKey = normalizeDateKey(app.applied_date);
+        if (!dateKey) return false;
+        const appMs = toUtcMidnightMs(dateKey);
+        if (activeDateRange.startMs !== null && appMs < activeDateRange.startMs) return false;
+        if (activeDateRange.endMs !== null && appMs > activeDateRange.endMs) return false;
+      }
+      return true;
+    });
+  }, [
+    allApplications,
+    selectedCompanies,
+    selectedIndustries,
+    selectedRoles,
+    selectedLocations,
+    activeDateRange,
+  ]);
+
+  // Derive all KPI metrics and chart datasets from filteredApplications
+  const computed = useMemo(() => {
+    const totalApplications = filteredApplications.length;
+    const statusCounts: Record<string, number> = {};
+    const statusCompanies: Record<string, string[]> = {};
+    const statusApplications: Record<string, ApplicationRecord[]> = {};
+    const companyCounts: Record<string, number> = {};
+    const companyDetails: Record<string, any> = {};
+
+    const timelineMap = new Map<string, { month: string; sortKey: string; count: number }>();
+    const industryStats = new Map<string, { total_apps: number; responses: number; interviews: number; offers: number }>();
+    const sizeStats = new Map<string, { total_apps: number; interviews: number; offers: number }>();
+    const dayStats = DAY_NAMES.map((day, idx) => ({
+      day_of_week: day,
+      shortDay: SHORT_DAYS[idx],
+      day_num: idx + 1,
+      applications: 0,
+      responses: 0,
+      interviews: 0,
+      offers: 0,
+    }));
+
+    const atsBuckets: Record<
+      string,
+      { sort: number; shortLabel: string; total: number; interviews: number; offers: number }
+    > = {
+      "80-100 (Excellent)": { sort: 1, shortLabel: "80-100", total: 0, interviews: 0, offers: 0 },
+      "60-79 (Good)": { sort: 2, shortLabel: "60-79", total: 0, interviews: 0, offers: 0 },
+      "40-59 (Average)": { sort: 3, shortLabel: "40-59", total: 0, interviews: 0, offers: 0 },
+      "20-39 (Below Average)": { sort: 4, shortLabel: "20-39", total: 0, interviews: 0, offers: 0 },
+      "0-19 (Poor)": { sort: 5, shortLabel: "0-19", total: 0, interviews: 0, offers: 0 },
+    };
+
+    let progressed = 0;
+    let shortlisted = 0;
+    let interviewed = 0;
+    let selected = 0;
+    let offers = 0;
+
+    filteredApplications.forEach((app) => {
+      const status = app.current_status || "Unknown";
+      const companyName = getCompanyName(app);
+      const industry = getIndustry(app) || "Not Specified";
+      const companySize = getCompanySize(app);
+
+      // Status counts & lookups
+      statusCounts[status] = (statusCounts[status] || 0) + 1;
+      if (!statusCompanies[status]) statusCompanies[status] = [];
+      if (!statusApplications[status]) statusApplications[status] = [];
+      if (!statusCompanies[status].includes(companyName)) {
+        statusCompanies[status].push(companyName);
+      }
+      statusApplications[status].push(app);
+
+      // Company counts & details
+      companyCounts[companyName] = (companyCounts[companyName] || 0) + 1;
+      if (!companyDetails[companyName]) {
+        companyDetails[companyName] = {
+          name: companyName,
+          industry: app.companies?.industry || app.industry || "N/A",
+          company_size: app.companies?.company_size || app.company_size || "N/A",
+          hr_name: app.companies?.hr_name || app.hr_name || "N/A",
+          hr_phone: app.companies?.hr_phone || app.hr_phone || "N/A",
+          applications: [],
+        };
+      }
+      companyDetails[companyName].applications.push(app);
+
+      // Conversion stages (matches backend/services/analytics_service.py)
+      const isProgressed = PROGRESSED_STATUSES.includes(status);
+      const isShortlisted = SHORTLISTED_STATUSES.includes(status);
+      const isInterviewed = INTERVIEWED_STATUSES.includes(status);
+      const isSelected = SELECTED_STATUSES.includes(status);
+      const isOffer = status === "Offer Released";
+
+      if (isProgressed) progressed += 1;
+      if (isShortlisted) shortlisted += 1;
+      if (isInterviewed) interviewed += 1;
+      if (isSelected) selected += 1;
+      if (isOffer) offers += 1;
+
+      // Timeline & day of week
+      const dateKey = normalizeDateKey(app.applied_date);
+      if (dateKey) {
+        const sortKey = dateKey.slice(0, 7);
+        const existing = timelineMap.get(sortKey);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          timelineMap.set(sortKey, { month: formatMonthYear(dateKey), sortKey, count: 1 });
+        }
+
+        const [y, m, d] = dateKey.split("-").map(Number);
+        const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+        const jsDay = dt.getUTCDay(); // 0=Sun..6=Sat
+        const monIndex = jsDay === 0 ? 6 : jsDay - 1;
+        dayStats[monIndex].applications += 1;
+        if (isProgressed) dayStats[monIndex].responses += 1;
+        if (isInterviewed) dayStats[monIndex].interviews += 1;
+        if (isOffer) dayStats[monIndex].offers += 1;
       }
 
-      // Fetch all analytics in parallel
-      const [convRates, industry, dayOfWeek, timeHire, companySize, atsCorr] = await Promise.all([
-        fetch(`${API_BASE_URL}/analytics/stage-conversion-rates`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: user.id })
-        }).then(r => r.json()).catch(() => ({ data: null })),
-        fetch(`${API_BASE_URL}/analytics/by-industry`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: user.id })
-        }).then(r => r.json()).catch(() => ({ data: [] })),
-        fetch(`${API_BASE_URL}/analytics/by-day-of-week`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: user.id })
-        }).then(r => r.json()).catch(() => ({ data: [] })),
-        fetch(`${API_BASE_URL}/analytics/time-to-hire`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: user.id })
-        }).then(r => r.json()).catch(() => ({ data: [] })),
-        fetch(`${API_BASE_URL}/analytics/by-company-size`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: user.id })
-        }).then(r => r.json()).catch(() => ({ data: [] })),
-        fetch(`${API_BASE_URL}/analytics/ats-correlation`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: user.id })
-        }).then(r => r.json()).catch(() => ({ data: [] }))
-      ]);
+      // Industry stats
+      const indEntry = industryStats.get(industry) || {
+        total_apps: 0,
+        responses: 0,
+        interviews: 0,
+        offers: 0,
+      };
+      indEntry.total_apps += 1;
+      if (isProgressed) indEntry.responses += 1;
+      if (isInterviewed) indEntry.interviews += 1;
+      if (isOffer) indEntry.offers += 1;
+      industryStats.set(industry, indEntry);
 
-      setAnalyticsData({
-        stageConversionRates: convRates?.data || null,
-        byIndustry: industry?.data || [],
-        byDayOfWeek: dayOfWeek?.data || [],
-        timeToHire: timeHire?.data || [],
-        byCompanySize: companySize?.data || [],
-        atsCorrelation: atsCorr?.data || []
-      });
-    } catch (error: any) {
-      console.error('Failed to fetch analytics:', error);
-    } finally {
-      setAnalyticsLoading(false);
+      // Company size stats
+      const sizeEntry = sizeStats.get(companySize) || {
+        total_apps: 0,
+        interviews: 0,
+        offers: 0,
+      };
+      sizeEntry.total_apps += 1;
+      if (isInterviewed) sizeEntry.interviews += 1;
+      if (isOffer) sizeEntry.offers += 1;
+      sizeStats.set(companySize, sizeEntry);
+
+      // ATS score correlation
+      if (app.ats_score !== null && app.ats_score !== undefined && app.ats_score !== "") {
+        const numericScore =
+          typeof app.ats_score === "string"
+            ? parseFloat(app.ats_score.replace("%", "").trim())
+            : Number(app.ats_score);
+        if (!Number.isNaN(numericScore)) {
+          let bucket = "0-19 (Poor)";
+          if (numericScore >= 80) bucket = "80-100 (Excellent)";
+          else if (numericScore >= 60) bucket = "60-79 (Good)";
+          else if (numericScore >= 40) bucket = "40-59 (Average)";
+          else if (numericScore >= 20) bucket = "20-39 (Below Average)";
+          atsBuckets[bucket].total += 1;
+          if (isInterviewed) atsBuckets[bucket].interviews += 1;
+          if (isOffer) atsBuckets[bucket].offers += 1;
+        }
+      }
+    });
+
+    const round1 = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 1000) / 10 : 0);
+
+    const funnelStatuses = [
+      "HR Screening Done",
+      "Shortlisted",
+      "Interview Scheduled",
+      "Interview Rescheduled",
+      "Selected",
+      "Offer Released",
+      "Rejected",
+    ];
+    if ((statusCounts["Ghosted"] || 0) > 0) {
+      funnelStatuses.push("Ghosted");
     }
-  };
+
+    const funnelData = funnelStatuses.map((status) => {
+      const count = statusCounts[status] || 0;
+      const pct = round1(count, totalApplications);
+      return {
+        name: status,
+        count,
+        pct,
+        displayLabel: `${count} (${pct}%)`,
+      };
+    });
+
+    const timelineData = Array.from(timelineMap.values()).sort((a, b) =>
+      a.sortKey.localeCompare(b.sortKey)
+    );
+
+    const pieData = Object.entries(statusCounts)
+      .filter(([, value]) => value > 0)
+      .map(([name, value]) => ({
+        name,
+        shortName: SHORT_STATUS_LABELS[name] || name,
+        value,
+        pct: round1(value, totalApplications),
+        companies: statusCompanies[name] || [],
+        applications: statusApplications[name] || [],
+      }));
+
+    const conversionRates = {
+      applied: totalApplications,
+      progressed,
+      shortlisted,
+      interviewed,
+      selected,
+      offers,
+      response_rate: round1(progressed, totalApplications),
+      shortlist_rate: round1(shortlisted, totalApplications),
+      interview_rate: round1(interviewed, totalApplications),
+      selection_rate: round1(selected, interviewed),
+      offer_rate: round1(offers, interviewed),
+      overall_success_rate: round1(offers, totalApplications),
+    };
+
+    const byIndustry = Array.from(industryStats.entries())
+      .map(([industry, stats]) => ({
+        industry,
+        total_apps: stats.total_apps,
+        responses: stats.responses,
+        interviews: stats.interviews,
+        offers: stats.offers,
+        response_rate: round1(stats.responses, stats.total_apps),
+        interview_rate: round1(stats.interviews, stats.total_apps),
+        offer_rate: round1(stats.offers, stats.total_apps),
+      }))
+      .sort((a, b) => b.offer_rate - a.offer_rate || b.total_apps - a.total_apps)
+      .slice(0, 6);
+
+    const byDayOfWeek = dayStats.map((d) => ({
+      ...d,
+      response_rate: round1(d.responses, d.applications),
+      interview_rate: round1(d.interviews, d.applications),
+      offer_rate: round1(d.offers, d.applications),
+    }));
+
+    const byCompanySize = Array.from(sizeStats.entries())
+      .map(([company_size, stats]) => ({
+        company_size,
+        shortLabel: company_size.replace(/\s*\([^)]*\)/g, ""),
+        total_apps: stats.total_apps,
+        interviews: stats.interviews,
+        offers: stats.offers,
+        interview_rate: round1(stats.interviews, stats.total_apps),
+        offer_rate: round1(stats.offers, stats.total_apps),
+      }))
+      .sort(
+        (a, b) =>
+          (SIZE_SORT_ORDER[a.company_size] ?? 50) - (SIZE_SORT_ORDER[b.company_size] ?? 50)
+      );
+
+    const atsCorrelation = Object.entries(atsBuckets)
+      .filter(([, stats]) => stats.total > 0)
+      .sort(([, a], [, b]) => a.sort - b.sort)
+      .map(([score_range, stats]) => ({
+        score_range,
+        shortLabel: stats.shortLabel,
+        total_apps: stats.total,
+        interviews: stats.interviews,
+        offers: stats.offers,
+        interview_rate: round1(stats.interviews, stats.total),
+        offer_rate: round1(stats.offers, stats.total),
+      }));
+
+    return {
+      totalApplications,
+      statusCounts,
+      statusCompanies,
+      statusApplications,
+      companyCounts,
+      companyDetails,
+      funnelData,
+      timelineData,
+      pieData,
+      conversionRates,
+      byIndustry,
+      byDayOfWeek,
+      byCompanySize,
+      atsCorrelation,
+    };
+  }, [filteredApplications]);
 
   const handleSaveDigestPreference = async () => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!user) {
         toast.error("You must be logged in");
         return;
@@ -402,19 +718,20 @@ const Dashboard = () => {
       } else if (selectedPeriod === "AM" && hour24 === 12) {
         hour24 = 0;
       }
-      const timeString = `${hour24.toString().padStart(2, '0')}:${selectedMinute}:00`;
+      const timeString = `${hour24.toString().padStart(2, "0")}:${selectedMinute}:00`;
 
-      const { error } = await supabase
-        .from("email_digest_preferences" as any)
-        .upsert({
+      const { error } = await supabase.from("email_digest_preferences" as any).upsert(
+        {
           user_id: user.id,
           frequency: selectedFrequency,
           scheduled_time: timeString,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           is_active: true,
-        }, {
-          onConflict: "user_id"
-        });
+        },
+        {
+          onConflict: "user_id",
+        }
+      );
 
       if (error) throw error;
 
@@ -428,43 +745,40 @@ const Dashboard = () => {
 
   const handleSendTestEmail = async () => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!user) {
         toast.error("You must be logged in");
         return;
       }
 
       toast.success("Sending test email with dashboard data...");
-
-      // Close dialog before sending
       setDigestDialogOpen(false);
-
-      // Send email with dashboard data
       await sendDigestEmail();
-
     } catch (error: any) {
       toast.error("Failed to send email");
       console.error(error);
-      setDigestDialogOpen(true); // Re-open dialog on error
+      setDigestDialogOpen(true);
     }
   };
 
-  const sendDigestEmail = async (dashboardImage?: string, dashboardPdf?: string) => {
+  const sendDigestEmail = async () => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!user) return;
 
-      // Prepare dashboard statistics
       const dashboardStats = {
-        totalApplications: data.totalApplications,
-        statusCounts: data.statusCounts,
-        companyCounts: data.companyCounts,
-        companyDetails: data.companyDetails,
-        funnelData: data.funnelData,
-        timelineData: data.timelineData.slice(-6), // Last 6 months
+        totalApplications: computed.totalApplications,
+        statusCounts: computed.statusCounts,
+        companyCounts: computed.companyCounts,
+        companyDetails: computed.companyDetails,
+        funnelData: computed.funnelData,
+        timelineData: computed.timelineData.slice(-6),
       };
 
-      // Get recent applications (last 10)
       const { data: recentApps } = await supabase
         .from("applications")
         .select(`
@@ -475,7 +789,7 @@ const Dashboard = () => {
           name,
           companies (name)
         `)
-        .order('applied_date', { ascending: false })
+        .order("applied_date", { ascending: false })
         .limit(10);
 
       const response = await fetch(`${API_BASE_URL}/send-digest-email`, {
@@ -488,7 +802,7 @@ const Dashboard = () => {
           email: user.email,
           frequency: selectedFrequency,
           dashboardStats,
-          recentApplications: recentApps || []
+          recentApplications: recentApps || [],
         }),
       });
 
@@ -497,61 +811,170 @@ const Dashboard = () => {
       }
 
       toast.success("Test email sent! Check your inbox.");
-      // Dialog is already closed by handleSendTestEmail
     } catch (error: any) {
       console.error("Error sending digest email:", error);
       toast.error("Failed to send email. Please try again.");
-      setDigestDialogOpen(true); // Re-open dialog on error
+      setDigestDialogOpen(true);
     }
   };
 
-  const pieData = Object.entries(data.statusCounts).map(([name, value]) => ({
-    name,
-    value,
-    companies: data.statusCompanies[name] || [],
-    applications: data.statusApplications[name] || [],
-  }));
+  const mapAppsToCompanies = (apps: ApplicationRecord[] = []) =>
+    apps.map((app) => ({
+      name: getCompanyName(app),
+      industry: app.companies?.industry || app.industry || undefined,
+      company_size: app.companies?.company_size || app.company_size || undefined,
+      hr_name: app.companies?.hr_name || app.hr_name || undefined,
+      hr_phone: app.companies?.hr_phone || app.hr_phone || undefined,
+    }));
+
+  const hrCount = computed.statusCounts["HR Screening Done"] || 0;
+  const shortlistedCount = computed.statusCounts["Shortlisted"] || 0;
+  const scheduledCount = computed.statusCounts["Interview Scheduled"] || 0;
+  const rescheduledCount = computed.statusCounts["Interview Rescheduled"] || 0;
+  const selectedCount = computed.statusCounts["Selected"] || 0;
+  const offerCount = computed.statusCounts["Offer Released"] || 0;
+  const rejectedCount = computed.statusCounts["Rejected"] || 0;
+  const cr = computed.conversionRates;
+
+  const progressedDetail = `HR Screening Done (${hrCount}) + Shortlisted (${shortlistedCount}) + Interview Scheduled (${scheduledCount}) + Interview Rescheduled (${rescheduledCount}) + Selected (${selectedCount}) + Offer Released (${offerCount}) = ${cr.progressed}`;
+  const shortlistedDetail = `Shortlisted (${shortlistedCount}) + Interview Scheduled (${scheduledCount}) + Interview Rescheduled (${rescheduledCount}) + Selected (${selectedCount}) + Offer Released (${offerCount}) = ${cr.shortlisted}`;
+  const interviewedDetail = `Interview Scheduled (${scheduledCount}) + Interview Rescheduled (${rescheduledCount}) + Selected (${selectedCount}) + Offer Released (${offerCount}) = ${cr.interviewed}`;
+  const selectedDetail = `Selected (${selectedCount}) + Offer Released (${offerCount}) = ${cr.selected}`;
+
+  const conversionItems = [
+    {
+      metricKey: "conv_response_rate",
+      title: "Response Rate",
+      rate: cr.response_rate,
+      num: cr.progressed,
+      den: cr.applied,
+      icon: Mail,
+      bgClass: "bg-gradient-to-br from-blue-50/90 to-sky-50/60",
+      iconWrapClass: "bg-blue-100/80 text-blue-600",
+      labelClass: "text-blue-700",
+      valueClass: "text-blue-700",
+      formulaHint: `(Progressed / Applied) × 100 = (${cr.progressed} / ${cr.applied}) × 100 = ${cr.response_rate}%`,
+      numeratorLabel: "Progressed (HR Screen+)",
+      denominatorLabel: "Total Applied",
+      numeratorBreakdown: progressedDetail,
+      denominatorBreakdown: `All filtered applications = ${cr.applied}`,
+    },
+    {
+      metricKey: "conv_shortlist_rate",
+      title: "Shortlist Rate",
+      rate: cr.shortlist_rate,
+      num: cr.shortlisted,
+      den: cr.applied,
+      icon: Users,
+      bgClass: "bg-gradient-to-br from-purple-50/90 to-fuchsia-50/60",
+      iconWrapClass: "bg-purple-100/80 text-purple-600",
+      labelClass: "text-purple-700",
+      valueClass: "text-purple-700",
+      formulaHint: `(Shortlisted / Applied) × 100 = (${cr.shortlisted} / ${cr.applied}) × 100 = ${cr.shortlist_rate}%`,
+      numeratorLabel: "Shortlisted+",
+      denominatorLabel: "Total Applied",
+      numeratorBreakdown: shortlistedDetail,
+      denominatorBreakdown: `All filtered applications = ${cr.applied}`,
+    },
+    {
+      metricKey: "conv_interview_rate",
+      title: "Interview Rate",
+      rate: cr.interview_rate,
+      num: cr.interviewed,
+      den: cr.applied,
+      icon: Calendar,
+      bgClass: "bg-gradient-to-br from-indigo-50/90 to-blue-50/60",
+      iconWrapClass: "bg-indigo-100/80 text-indigo-600",
+      labelClass: "text-indigo-700",
+      valueClass: "text-indigo-700",
+      formulaHint: `(Interviewed / Applied) × 100 = (${cr.interviewed} / ${cr.applied}) × 100 = ${cr.interview_rate}%`,
+      numeratorLabel: "Interviewed+",
+      denominatorLabel: "Total Applied",
+      numeratorBreakdown: interviewedDetail,
+      denominatorBreakdown: `All filtered applications = ${cr.applied}`,
+    },
+    {
+      metricKey: "conv_selection_rate",
+      title: "Selection Rate",
+      rate: cr.selection_rate,
+      num: cr.selected,
+      den: cr.interviewed,
+      icon: CheckCircle2,
+      bgClass: "bg-gradient-to-br from-green-50/90 to-emerald-50/60",
+      iconWrapClass: "bg-green-100/80 text-green-600",
+      labelClass: "text-green-700",
+      valueClass: "text-green-700",
+      formulaHint: `(Selected / Interviewed) × 100 = (${cr.selected} / ${cr.interviewed}) × 100 = ${cr.selection_rate}%`,
+      numeratorLabel: "Selected+",
+      denominatorLabel: "Interviewed+",
+      numeratorBreakdown: selectedDetail,
+      denominatorBreakdown: interviewedDetail,
+    },
+    {
+      metricKey: "conv_offer_rate",
+      title: "Offer Rate",
+      rate: cr.offer_rate,
+      num: cr.offers,
+      den: cr.interviewed,
+      icon: Gift,
+      bgClass: "bg-gradient-to-br from-emerald-50/90 to-teal-50/60",
+      iconWrapClass: "bg-emerald-100/80 text-emerald-600",
+      labelClass: "text-emerald-700",
+      valueClass: "text-emerald-700",
+      formulaHint: `(Offers / Interviewed) × 100 = (${cr.offers} / ${cr.interviewed}) × 100 = ${cr.offer_rate}%`,
+      numeratorLabel: "Offers Released",
+      denominatorLabel: "Interviewed+",
+      numeratorBreakdown: `Offer Released = ${cr.offers}`,
+      denominatorBreakdown: interviewedDetail,
+    },
+    {
+      metricKey: "conv_overall_success",
+      title: "Overall Success",
+      rate: cr.overall_success_rate,
+      num: cr.offers,
+      den: cr.applied,
+      icon: Trophy,
+      bgClass: "bg-gradient-to-br from-amber-50/95 to-yellow-50/70",
+      iconWrapClass: "bg-amber-100/80 text-amber-600",
+      labelClass: "text-amber-700",
+      valueClass: "text-amber-700",
+      formulaHint: `(Offers / Applied) × 100 = (${cr.offers} / ${cr.applied}) × 100 = ${cr.overall_success_rate}%`,
+      numeratorLabel: "Offers Released",
+      denominatorLabel: "Total Applied",
+      numeratorBreakdown: `Offer Released = ${cr.offers}`,
+      denominatorBreakdown: `All filtered applications = ${cr.applied}`,
+    },
+  ];
+
+  const getStagePct = (count: number) =>
+    computed.totalApplications ? Math.round((count / computed.totalApplications) * 1000) / 10 : 0;
 
   return (
-    <div
-      className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50"
-    >
-      <div className="absolute inset-0 bg-white/60 backdrop-blur-2xl"></div>
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(59,130,246,0.08),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(168,85,247,0.08),transparent_50%)]"></div>
-      <div className="relative" id="dashboard-content">
-        <div className="container mx-auto px-4 py-4 max-w-[1600px]">
-          <div className="flex items-center justify-between mb-4">
+    <div className="min-h-screen flex flex-col bg-gradient-to-br from-slate-50 via-white to-blue-50/70 relative overflow-x-hidden">
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_20%_15%,rgba(59,130,246,0.07),transparent_45%),radial-gradient(circle_at_85%_85%,rgba(147,51,234,0.07),transparent_45%)]" />
+      <div className="relative flex-1 flex flex-col min-h-0" id="dashboard-content">
+        <div className="container mx-auto px-3 sm:px-4 py-2 max-w-[1680px] flex-1 flex flex-col min-h-0 gap-2">
+          {/* Row 1: Full-Size Header Bar (negative vertical margin trims only empty transparent logo padding) */}
+          <div className="flex items-center justify-between gap-2 shrink-0 -mt-2 -mb-3 sm:-mt-5 sm:-mb-6 md:-mt-6 md:-mb-7">
             <Header />
-            <Button variant="outline" size="icon" onClick={() => navigate("/")} className="glass-card border-gray-200 hover:bg-white/80">
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() => navigate("/")}
+              className="h-9 w-9 rounded-lg bg-white/90 border-gray-200 hover:bg-white shadow-sm flex-shrink-0 self-center"
+              aria-label="Back to Home"
+            >
               <ArrowLeft className="h-4 w-4" />
             </Button>
           </div>
 
-          {/* Company Filter and View Data Button */}
-          <div className="mb-3 flex flex-wrap items-center gap-3">
-            <Card className="glass-card inline-block p-2 border-gray-200 bg-white/80">
-              <MultiSelect
-                options={companies.map((c) => ({ label: c.name, value: c.id }))}
-                selected={selectedCompanies}
-                onChange={setSelectedCompanies}
-                placeholder="Filter by companies..."
-                className="w-[280px]"
-              />
-            </Card>
-            {selectedCompanies.length > 0 && (
-              <Button
-                onClick={() => setSelectedCompanies([])}
-                variant="outline"
-                className="glass-card border-gray-200 bg-white/70 hover:bg-white/90"
-              >
-                Reset Filters
-              </Button>
-            )}
+          {/* Row 2: Primary Actions Row */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               onClick={() => navigate("/applications")}
-              className="bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-lg hover:shadow-xl transition-all font-semibold hover:from-blue-700 hover:to-purple-700"
+              className="h-9 px-4 text-xs font-semibold bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg shadow-sm hover:from-blue-700 hover:to-purple-700"
             >
-              <Eye className="h-4 w-4 mr-2" />
+              <Eye className="h-3.5 w-3.5 mr-1.5" />
               View Data
             </Button>
 
@@ -559,9 +982,9 @@ const Dashboard = () => {
               <DialogTrigger asChild>
                 <Button
                   variant="outline"
-                  className="glass-card border-purple-200 bg-purple-50/70 hover:bg-purple-100/90 text-purple-700 font-semibold"
+                  className="h-9 px-4 text-xs font-semibold bg-white/95 border-purple-200 text-purple-700 hover:bg-purple-50 rounded-lg shadow-sm"
                 >
-                  <Mail className="h-4 w-4 mr-2" />
+                  <Mail className="h-3.5 w-3.5 mr-1.5" />
                   Scheduled Email Digest
                 </Button>
               </DialogTrigger>
@@ -620,8 +1043,8 @@ const Dashboard = () => {
                         </SelectTrigger>
                         <SelectContent>
                           {Array.from({ length: 60 }, (_, i) => i).map((minute) => (
-                            <SelectItem key={minute} value={minute.toString().padStart(2, '0')}>
-                              {minute.toString().padStart(2, '0')}
+                            <SelectItem key={minute} value={minute.toString().padStart(2, "0")}>
+                              {minute.toString().padStart(2, "0")}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -642,10 +1065,7 @@ const Dashboard = () => {
                   </div>
                 </div>
                 <DialogFooter className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => setDigestDialogOpen(false)}
-                  >
+                  <Button variant="outline" onClick={() => setDigestDialogOpen(false)}>
                     Cancel
                   </Button>
                   <Button
@@ -668,669 +1088,1351 @@ const Dashboard = () => {
             </Dialog>
           </div>
 
+          {/* Row 3: Unified Multi-Select Filter Bar */}
+          <div className="bg-white/90 backdrop-blur-md border border-gray-200/80 rounded-xl px-2.5 py-1.5 shadow-sm flex flex-wrap items-center gap-2 shrink-0">
+            {/* Date Range Filter */}
+            <Popover open={datePopoverOpen} onOpenChange={setDatePopoverOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="h-8 px-2.5 text-xs font-medium bg-white border-gray-200 rounded-lg justify-between gap-2 min-w-[180px] hover:bg-slate-50"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Calendar className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                    <span className="truncate">{activeDateRange.label}</span>
+                  </span>
+                  <ChevronsUpDown className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-[270px] p-3" align="start">
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-gray-700">Date Range</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {[
+                      { id: "all", label: "All Dates" },
+                      { id: "30d", label: "Last 30 Days" },
+                      { id: "3m", label: "Last 3 Months" },
+                      { id: "6m", label: "Last 6 Months" },
+                      { id: "12m", label: "Last 12 Months" },
+                      { id: "ytd", label: "This Year" },
+                    ].map((preset) => (
+                      <Button
+                        key={preset.id}
+                        type="button"
+                        size="sm"
+                        variant={datePreset === preset.id ? "default" : "outline"}
+                        className={`h-7 text-[11px] px-2 ${
+                          datePreset === preset.id
+                            ? "bg-gradient-to-r from-blue-600 to-purple-600 text-white"
+                            : ""
+                        }`}
+                        onClick={() => {
+                          setDatePreset(preset.id as DatePreset);
+                          if (preset.id !== "custom") {
+                            setCustomStartDate("");
+                            setCustomEndDate("");
+                            setDatePopoverOpen(false);
+                          }
+                        }}
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="border-t border-gray-100 pt-2 space-y-2">
+                    <p className="text-[11px] font-medium text-gray-500">Custom Range</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] text-gray-500 block mb-0.5">From</label>
+                        <input
+                          type="date"
+                          value={customStartDate}
+                          onChange={(e) => {
+                            setCustomStartDate(e.target.value);
+                            setDatePreset("custom");
+                          }}
+                          className="w-full h-7 text-[11px] px-1.5 rounded border border-gray-200 bg-white focus:outline-none focus:ring-1 focus:ring-purple-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-gray-500 block mb-0.5">To</label>
+                        <input
+                          type="date"
+                          value={customEndDate}
+                          onChange={(e) => {
+                            setCustomEndDate(e.target.value);
+                            setDatePreset("custom");
+                          }}
+                          className="w-full h-7 text-[11px] px-1.5 rounded border border-gray-200 bg-white focus:outline-none focus:ring-1 focus:ring-purple-400"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            {/* Company Multi-Select Filter (before All Industries) */}
+            <MultiSelect
+              options={filterOptions.companyOptions}
+              selected={selectedCompanies}
+              onChange={setSelectedCompanies}
+              placeholder="Filter by companies..."
+              compactSummary
+              icon={<Building2 className="h-3.5 w-3.5 text-indigo-600 shrink-0" />}
+              summaryNoun="companies"
+              className="w-[195px] h-8 bg-white border-gray-200 rounded-lg"
+              popoverClassName="w-[250px]"
+            />
+
+            {/* Industry Multi-Select Filter */}
+            <MultiSelect
+              options={filterOptions.industryOptions}
+              selected={selectedIndustries}
+              onChange={setSelectedIndustries}
+              placeholder="All Industries"
+              compactSummary
+              icon={<Layers className="h-3.5 w-3.5 text-indigo-600 shrink-0" />}
+              summaryNoun="industries"
+              className="w-[180px] h-8 bg-white border-gray-200 rounded-lg"
+              popoverClassName="w-[250px]"
+            />
+
+            {/* Role Multi-Select Filter */}
+            <MultiSelect
+              options={filterOptions.roleOptions}
+              selected={selectedRoles}
+              onChange={setSelectedRoles}
+              placeholder="All Roles"
+              compactSummary
+              icon={<Briefcase className="h-3.5 w-3.5 text-indigo-600 shrink-0" />}
+              summaryNoun="roles"
+              className="w-[180px] h-8 bg-white border-gray-200 rounded-lg"
+              popoverClassName="w-[250px]"
+            />
+
+            {/* Location Multi-Select Filter */}
+            <MultiSelect
+              options={filterOptions.locationOptions}
+              selected={selectedLocations}
+              onChange={setSelectedLocations}
+              placeholder="All Locations"
+              compactSummary
+              icon={<MapPin className="h-3.5 w-3.5 text-indigo-600 shrink-0" />}
+              summaryNoun="locations"
+              className="w-[180px] h-8 bg-white border-gray-200 rounded-lg"
+              popoverClassName="w-[240px]"
+            />
+
+            {/* Reset Filters */}
+            <Button
+              variant="outline"
+              onClick={handleResetFilters}
+              className={`ml-auto h-8 px-3 text-xs font-semibold rounded-lg border-purple-300 text-purple-700 hover:bg-purple-50 transition-all ${
+                hasActiveFilters ? "bg-purple-50 ring-1 ring-purple-300" : "bg-white"
+              }`}
+            >
+              <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+              Reset Filters
+            </Button>
+          </div>
+
           {loading ? (
-            <div className="text-center py-12 text-gray-600 font-semibold">Loading...</div>
+            <div className="flex-1 flex items-center justify-center py-12 text-gray-600 font-semibold text-sm">
+              Loading dashboard...
+            </div>
           ) : (
-            <div className="space-y-4">
-              {/* KPI Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-4">
+            <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+              {/* Row 4: 8 Compact Horizontal KPI Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5 shrink-0">
                 <KpiCard
                   title="Total Applications"
-                  value={data.totalApplications}
+                  value={computed.totalApplications}
                   icon={FileText}
-                  companies={Object.values(data.companyDetails)}
+                  iconContainerClassName="bg-blue-100/80"
+                  iconClassName="text-blue-600"
+                  valueClassName="text-blue-700"
+                  companies={Object.values(computed.companyDetails)}
+                  aiContext={{
+                    metricKey: "kpi_total_applications",
+                    title: "Total Applications",
+                    value: computed.totalApplications,
+                    formulaHint: `Total Applications = COUNT(All Applications) = ${computed.totalApplications}`,
+                    context: {
+                      total_applications: computed.totalApplications,
+                      unique_companies: Object.keys(computed.companyCounts).length,
+                    },
+                  }}
                   onClick={() => {
-                    const companyNames = Object.keys(data.companyDetails);
-                    navigate(`/applications?companies=${encodeURIComponent(companyNames.join(','))}`);
+                    const companyNames = Object.keys(computed.companyDetails);
+                    navigate(`/applications?companies=${encodeURIComponent(companyNames.join(","))}`);
                   }}
                 />
                 <KpiCard
                   title="HR Screening Done"
-                  value={data.statusCounts["HR Screening Done"] || 0}
-                  icon={TrendingUp}
-                  companies={data.statusApplications["HR Screening Done"]?.map(app => ({
-                    name: app.companies?.name || app.name,
-                    industry: app.companies?.industry || app.industry,
-                    company_size: app.companies?.company_size || app.company_size,
-                    hr_name: app.companies?.hr_name || app.hr_name,
-                    hr_phone: app.companies?.hr_phone || app.hr_phone,
-                  }))}
+                  value={hrCount}
+                  icon={Users}
+                  iconContainerClassName="bg-indigo-100/80"
+                  iconClassName="text-indigo-600"
+                  valueClassName="text-indigo-700"
+                  companies={mapAppsToCompanies(computed.statusApplications["HR Screening Done"])}
+                  aiContext={{
+                    metricKey: "kpi_hr_screening",
+                    title: "HR Screening Done",
+                    value: hrCount,
+                    formulaHint: `(HR Screening Done / Total Applications) × 100 = (${hrCount} / ${computed.totalApplications}) × 100 = ${getStagePct(hrCount)}%`,
+                    context: {
+                      stage_count: hrCount,
+                      total_applications: computed.totalApplications,
+                      why_multiply_100: "Converts the ratio into a percentage (%)",
+                    },
+                  }}
                   onClick={() => {
-                    const companies = [...new Set(data.statusApplications["HR Screening Done"]?.map(app => app.companies?.name || app.name) || [])];
-                    navigate(`/applications?companies=${encodeURIComponent(companies.join(','))}`);
+                    const names = [...new Set((computed.statusApplications["HR Screening Done"] || []).map(getCompanyName))];
+                    navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
                 <KpiCard
                   title="Shortlisted"
-                  value={data.statusCounts["Shortlisted"] || 0}
-                  icon={Users}
-                  companies={data.statusApplications["Shortlisted"]?.map(app => ({
-                    name: app.companies?.name || app.name,
-                    industry: app.companies?.industry || app.industry,
-                    company_size: app.companies?.company_size || app.company_size,
-                    hr_name: app.companies?.hr_name || app.hr_name,
-                    hr_phone: app.companies?.hr_phone || app.hr_phone,
-                  }))}
+                  value={shortlistedCount}
+                  icon={UserCheck}
+                  iconContainerClassName="bg-purple-100/80"
+                  iconClassName="text-purple-600"
+                  valueClassName="text-indigo-700"
+                  companies={mapAppsToCompanies(computed.statusApplications["Shortlisted"])}
+                  aiContext={{
+                    metricKey: "kpi_shortlisted",
+                    title: "Shortlisted",
+                    value: shortlistedCount,
+                    formulaHint: `(Shortlisted / Total Applications) × 100 = (${shortlistedCount} / ${computed.totalApplications}) × 100 = ${getStagePct(shortlistedCount)}%`,
+                    context: {
+                      stage_count: shortlistedCount,
+                      total_applications: computed.totalApplications,
+                      why_multiply_100: "Converts the ratio into a percentage (%)",
+                    },
+                  }}
                   onClick={() => {
-                    const companies = [...new Set(data.statusApplications["Shortlisted"]?.map(app => app.companies?.name || app.name) || [])];
-                    navigate(`/applications?companies=${encodeURIComponent(companies.join(','))}`);
+                    const names = [...new Set((computed.statusApplications["Shortlisted"] || []).map(getCompanyName))];
+                    navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
                 <KpiCard
-                  title="Interview Scheduled"
-                  value={data.statusCounts["Interview Scheduled"] || 0}
-                  icon={TrendingUp}
-                  companies={data.statusApplications["Interview Scheduled"]?.map(app => ({
-                    name: app.companies?.name || app.name,
-                    industry: app.companies?.industry || app.industry,
-                    company_size: app.companies?.company_size || app.company_size,
-                    hr_name: app.companies?.hr_name || app.hr_name,
-                    hr_phone: app.companies?.hr_phone || app.hr_phone,
-                  }))}
+                  title="Interviews Scheduled"
+                  value={scheduledCount}
+                  icon={Calendar}
+                  iconContainerClassName="bg-purple-100/80"
+                  iconClassName="text-purple-600"
+                  valueClassName="text-indigo-700"
+                  companies={mapAppsToCompanies(computed.statusApplications["Interview Scheduled"])}
+                  aiContext={{
+                    metricKey: "kpi_interview_scheduled",
+                    title: "Interviews Scheduled",
+                    value: scheduledCount,
+                    formulaHint: `(Interview Scheduled / Total Applications) × 100 = (${scheduledCount} / ${computed.totalApplications}) × 100 = ${getStagePct(scheduledCount)}%`,
+                    context: {
+                      stage_count: scheduledCount,
+                      total_applications: computed.totalApplications,
+                      why_multiply_100: "Converts the ratio into a percentage (%)",
+                    },
+                  }}
                   onClick={() => {
-                    const companies = [...new Set(data.statusApplications["Interview Scheduled"]?.map(app => app.companies?.name || app.name) || [])];
-                    navigate(`/applications?companies=${encodeURIComponent(companies.join(','))}`);
+                    const names = [...new Set((computed.statusApplications["Interview Scheduled"] || []).map(getCompanyName))];
+                    navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
                 <KpiCard
                   title="Interview Rescheduled"
-                  value={data.statusCounts["Interview Rescheduled"] || 0}
-                  icon={BarChart3}
-                  companies={data.statusApplications["Interview Rescheduled"]?.map(app => ({
-                    name: app.companies?.name || app.name,
-                    industry: app.companies?.industry || app.industry,
-                    company_size: app.companies?.company_size || app.company_size,
-                    hr_name: app.companies?.hr_name || app.hr_name,
-                    hr_phone: app.companies?.hr_phone || app.hr_phone,
-                  }))}
+                  value={rescheduledCount}
+                  icon={RotateCcw}
+                  iconContainerClassName="bg-purple-100/80"
+                  iconClassName="text-purple-600"
+                  valueClassName="text-indigo-700"
+                  companies={mapAppsToCompanies(computed.statusApplications["Interview Rescheduled"])}
+                  aiContext={{
+                    metricKey: "kpi_interview_rescheduled",
+                    title: "Interview Rescheduled",
+                    value: rescheduledCount,
+                    formulaHint: `(Interview Rescheduled / Total Applications) × 100 = (${rescheduledCount} / ${computed.totalApplications}) × 100 = ${getStagePct(rescheduledCount)}%`,
+                    context: {
+                      stage_count: rescheduledCount,
+                      total_applications: computed.totalApplications,
+                      why_multiply_100: "Converts the ratio into a percentage (%)",
+                    },
+                  }}
                   onClick={() => {
-                    const companies = [...new Set(data.statusApplications["Interview Rescheduled"]?.map(app => app.companies?.name || app.name) || [])];
-                    navigate(`/applications?companies=${encodeURIComponent(companies.join(','))}`);
+                    const names = [...new Set((computed.statusApplications["Interview Rescheduled"] || []).map(getCompanyName))];
+                    navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
                 <KpiCard
                   title="Selected"
-                  value={data.statusCounts["Selected"] || 0}
-                  icon={Users}
-                  companies={data.statusApplications["Selected"]?.map(app => ({
-                    name: app.companies?.name || app.name,
-                    industry: app.companies?.industry || app.industry,
-                    company_size: app.companies?.company_size || app.company_size,
-                    hr_name: app.companies?.hr_name || app.hr_name,
-                    hr_phone: app.companies?.hr_phone || app.hr_phone,
-                  }))}
+                  value={selectedCount}
+                  icon={CheckCircle2}
+                  cardClassName="bg-gradient-to-br from-emerald-50/90 to-green-50/70 border-green-200/70"
+                  iconContainerClassName="bg-green-100/90"
+                  iconClassName="text-green-600"
+                  valueClassName="text-green-600"
+                  companies={mapAppsToCompanies(computed.statusApplications["Selected"])}
+                  aiContext={{
+                    metricKey: "kpi_selected",
+                    title: "Selected",
+                    value: selectedCount,
+                    formulaHint: `(Selected / Total Applications) × 100 = (${selectedCount} / ${computed.totalApplications}) × 100 = ${getStagePct(selectedCount)}%`,
+                    context: {
+                      stage_count: selectedCount,
+                      total_applications: computed.totalApplications,
+                      why_multiply_100: "Converts the ratio into a percentage (%)",
+                    },
+                  }}
                   onClick={() => {
-                    const companies = [...new Set(data.statusApplications["Selected"]?.map(app => app.companies?.name || app.name) || [])];
-                    navigate(`/applications?companies=${encodeURIComponent(companies.join(','))}`);
+                    const names = [...new Set((computed.statusApplications["Selected"] || []).map(getCompanyName))];
+                    navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
                 <KpiCard
                   title="Offers"
-                  value={data.statusCounts["Offer Released"] || 0}
-                  icon={BarChart3}
-                  companies={data.statusApplications["Offer Released"]?.map(app => ({
-                    name: app.companies?.name || app.name,
-                    industry: app.companies?.industry || app.industry,
-                    company_size: app.companies?.company_size || app.company_size,
-                    hr_name: app.companies?.hr_name || app.hr_name,
-                    hr_phone: app.companies?.hr_phone || app.hr_phone,
-                  }))}
+                  value={offerCount}
+                  icon={Gift}
+                  cardClassName="bg-gradient-to-br from-emerald-50/90 to-green-50/70 border-green-200/70"
+                  iconContainerClassName="bg-emerald-100/90"
+                  iconClassName="text-emerald-600"
+                  valueClassName="text-emerald-600"
+                  companies={mapAppsToCompanies(computed.statusApplications["Offer Released"])}
+                  aiContext={{
+                    metricKey: "kpi_offers",
+                    title: "Offers",
+                    value: offerCount,
+                    formulaHint: `(Offers / Total Applications) × 100 = (${offerCount} / ${computed.totalApplications}) × 100 = ${getStagePct(offerCount)}%`,
+                    context: {
+                      stage_count: offerCount,
+                      total_applications: computed.totalApplications,
+                      why_multiply_100: "Converts the ratio into a percentage (%)",
+                    },
+                  }}
                   onClick={() => {
-                    const companies = [...new Set(data.statusApplications["Offer Released"]?.map(app => app.companies?.name || app.name) || [])];
-                    navigate(`/applications?companies=${encodeURIComponent(companies.join(','))}`);
+                    const names = [...new Set((computed.statusApplications["Offer Released"] || []).map(getCompanyName))];
+                    navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
                 <KpiCard
                   title="Rejected"
-                  value={data.statusCounts["Rejected"] || 0}
-                  icon={Users}
-                  companies={data.statusApplications["Rejected"]?.map(app => ({
-                    name: app.companies?.name || app.name,
-                    industry: app.companies?.industry || app.industry,
-                    company_size: app.companies?.company_size || app.company_size,
-                    hr_name: app.companies?.hr_name || app.hr_name,
-                    hr_phone: app.companies?.hr_phone || app.hr_phone,
-                  }))}
+                  value={rejectedCount}
+                  icon={XCircle}
+                  cardClassName="bg-gradient-to-br from-rose-50/90 to-red-50/70 border-red-200/70"
+                  iconContainerClassName="bg-red-100/90"
+                  iconClassName="text-red-500"
+                  valueClassName="text-red-600"
+                  companies={mapAppsToCompanies(computed.statusApplications["Rejected"])}
+                  aiContext={{
+                    metricKey: "kpi_rejected",
+                    title: "Rejected",
+                    value: rejectedCount,
+                    formulaHint: `(Rejected / Total Applications) × 100 = (${rejectedCount} / ${computed.totalApplications}) × 100 = ${getStagePct(rejectedCount)}%`,
+                    context: {
+                      stage_count: rejectedCount,
+                      total_applications: computed.totalApplications,
+                      why_multiply_100: "Converts the ratio into a percentage (%)",
+                    },
+                  }}
                   onClick={() => {
-                    const companies = [...new Set(data.statusApplications["Rejected"]?.map(app => app.companies?.name || app.name) || [])];
-                    navigate(`/applications?companies=${encodeURIComponent(companies.join(','))}`);
+                    const names = [...new Set((computed.statusApplications["Rejected"] || []).map(getCompanyName))];
+                    navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
               </div>
 
-              {/* Conversion Rate KPIs */}
-              {!analyticsLoading && analyticsData.stageConversionRates && (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-                  <Card className="glass-card bg-gradient-to-br from-blue-50 to-blue-100 border-blue-200">
-                    <CardContent className="p-4 text-center">
-                      <p className="text-xs text-blue-600 font-medium">Response Rate</p>
-                      <p className="text-2xl font-bold text-blue-700">{analyticsData.stageConversionRates.response_rate}%</p>
-                      <p className="text-xs text-gray-500">{analyticsData.stageConversionRates.progressed}/{analyticsData.stageConversionRates.applied}</p>
-                    </CardContent>
-                  </Card>
-                  <Card className="glass-card bg-gradient-to-br from-purple-50 to-purple-100 border-purple-200">
-                    <CardContent className="p-4 text-center">
-                      <p className="text-xs text-purple-600 font-medium">Shortlist Rate</p>
-                      <p className="text-2xl font-bold text-purple-700">{analyticsData.stageConversionRates.shortlist_rate}%</p>
-                      <p className="text-xs text-gray-500">{analyticsData.stageConversionRates.shortlisted}/{analyticsData.stageConversionRates.applied}</p>
-                    </CardContent>
-                  </Card>
-                  <Card className="glass-card bg-gradient-to-br from-indigo-50 to-indigo-100 border-indigo-200">
-                    <CardContent className="p-4 text-center">
-                      <p className="text-xs text-indigo-600 font-medium">Interview Rate</p>
-                      <p className="text-2xl font-bold text-indigo-700">{analyticsData.stageConversionRates.interview_rate}%</p>
-                      <p className="text-xs text-gray-500">{analyticsData.stageConversionRates.interviewed}/{analyticsData.stageConversionRates.applied}</p>
-                    </CardContent>
-                  </Card>
-                  <Card className="glass-card bg-gradient-to-br from-green-50 to-green-100 border-green-200">
-                    <CardContent className="p-4 text-center">
-                      <p className="text-xs text-green-600 font-medium">Selection Rate</p>
-                      <p className="text-2xl font-bold text-green-700">{analyticsData.stageConversionRates.selection_rate}%</p>
-                      <p className="text-xs text-gray-500">{analyticsData.stageConversionRates.selected}/{analyticsData.stageConversionRates.interviewed}</p>
-                    </CardContent>
-                  </Card>
-                  <Card className="glass-card bg-gradient-to-br from-emerald-50 to-emerald-100 border-emerald-200">
-                    <CardContent className="p-4 text-center">
-                      <p className="text-xs text-emerald-600 font-medium">Offer Rate</p>
-                      <p className="text-2xl font-bold text-emerald-700">{analyticsData.stageConversionRates.offer_rate}%</p>
-                      <p className="text-xs text-gray-500">{analyticsData.stageConversionRates.offers}/{analyticsData.stageConversionRates.interviewed}</p>
-                    </CardContent>
-                  </Card>
-                  <Card className="glass-card bg-gradient-to-br from-amber-50 to-amber-100 border-amber-200">
-                    <CardContent className="p-4 text-center">
-                      <p className="text-xs text-amber-600 font-medium">Overall Success</p>
-                      <p className="text-2xl font-bold text-amber-700">{analyticsData.stageConversionRates.overall_success_rate}%</p>
-                      <p className="text-xs text-gray-500">{analyticsData.stageConversionRates.offers}/{analyticsData.stageConversionRates.applied}</p>
-                    </CardContent>
-                  </Card>
+              {/* Row 5: Unified 6-Segment Conversion Rate Bar */}
+              <UiTooltipProvider>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 rounded-xl overflow-hidden border border-gray-200/80 bg-white/95 shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-gray-200/60 shrink-0">
+                  {conversionItems.map((kpi) => {
+                    const ItemIcon = kpi.icon;
+                    return (
+                      <UiTooltip key={kpi.metricKey} delayDuration={150}>
+                        <UiTooltipTrigger asChild>
+                          <div
+                            className={`px-3 py-2 flex items-center justify-center gap-2.5 cursor-pointer hover:brightness-[0.98] transition-all ${kpi.bgClass}`}
+                          >
+                            <div
+                              className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${kpi.iconWrapClass}`}
+                            >
+                              <ItemIcon className="h-4 w-4" />
+                            </div>
+                            <div className="text-left leading-tight">
+                              <p className={`text-[11px] font-semibold ${kpi.labelClass}`}>
+                                {kpi.title}
+                              </p>
+                              <p className={`text-lg font-bold leading-snug ${kpi.valueClass}`}>
+                                {kpi.rate.toFixed(1)}%
+                              </p>
+                              <p className="text-[10px] font-medium text-slate-600">
+                                ({kpi.num} / {kpi.den})
+                              </p>
+                            </div>
+                          </div>
+                        </UiTooltipTrigger>
+                        <UiTooltipContent
+                          side="bottom"
+                          className="glass-card border-gray-200 bg-white/98 shadow-2xl p-3 max-w-sm z-50"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-4 pb-1.5 border-b border-gray-200">
+                              <p className="font-bold text-sm text-gray-900">{kpi.title}</p>
+                              <span className={`text-sm font-bold ${kpi.valueClass}`}>
+                                {kpi.rate.toFixed(1)}%
+                              </span>
+                            </div>
+                            <p className="text-xs text-gray-600">
+                              {kpi.numeratorLabel}:{" "}
+                              <span className="font-semibold text-gray-900">{kpi.num}</span> /{" "}
+                              {kpi.denominatorLabel}:{" "}
+                              <span className="font-semibold text-gray-900">{kpi.den}</span>
+                            </p>
+                            <AiKpiInsightBox
+                              payload={{
+                                metricKey: kpi.metricKey,
+                                title: kpi.title,
+                                value: `${kpi.rate.toFixed(1)}%`,
+                                formulaHint: kpi.formulaHint,
+                                context: {
+                                  numerator: kpi.num,
+                                  numerator_meaning: kpi.numeratorBreakdown,
+                                  denominator: kpi.den,
+                                  denominator_meaning: kpi.denominatorBreakdown,
+                                  why_multiply_100: "Converts the decimal ratio into a percentage (%)",
+                                },
+                              }}
+                            />
+                          </div>
+                        </UiTooltipContent>
+                      </UiTooltip>
+                    );
+                  })}
                 </div>
-              )}
+              </UiTooltipProvider>
 
-              {/* Charts Row 1 */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                {/* Funnel Chart - Takes 2/3 width */}
-                <Card className="glass-card border-white/20 bg-white/95 shadow-2xl lg:col-span-2">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                      Interview Funnel Pipeline
-                    </CardTitle>
+              {/* Row 6: 3-Column Charts Row */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 xl:flex-[1.08] xl:min-h-0">
+                {/* Application Funnel Pipeline */}
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[270px] xl:h-full xl:min-h-[220px]">
+                  <CardHeader className="px-3.5 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <Filter className="h-4 w-4 text-indigo-600 shrink-0" />
+                      <div>
+                        <CardTitle className="text-sm font-bold text-slate-900 leading-tight">
+                          Application Funnel Pipeline
+                        </CardTitle>
+                        <p className="text-[10px] text-slate-500">
+                          Stage-wise application flow and conversion
+                        </p>
+                      </div>
+                    </div>
                   </CardHeader>
-                  <CardContent className="pb-4">
-                    <ResponsiveContainer width="100%" height={280}>
-                      <BarChart
-                        data={data.funnelData}
-                        layout="vertical"
-                        margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
-                      >
-                        <defs>
-                          <linearGradient id="blueGrad" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="0%" stopColor="hsl(217 91% 60%)" />
-                            <stop offset="100%" stopColor="hsl(217 91% 75%)" />
-                          </linearGradient>
-                          <linearGradient id="purpleGrad" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="0%" stopColor="hsl(280 65% 60%)" />
-                            <stop offset="100%" stopColor="hsl(280 65% 75%)" />
-                          </linearGradient>
-                          <linearGradient id="greenGrad" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="0%" stopColor="hsl(142 71% 45%)" />
-                            <stop offset="100%" stopColor="hsl(142 71% 60%)" />
-                          </linearGradient>
-                          <linearGradient id="redGrad" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="0%" stopColor="hsl(0 84% 60%)" />
-                            <stop offset="100%" stopColor="hsl(0 84% 75%)" />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.2} horizontal={false} />
-                        <XAxis type="number" tick={{ fontSize: 11 }} />
-                        <YAxis
-                          type="category"
-                          dataKey="name"
-                          width={140}
-                          tick={{ fontSize: 11, fill: '#374151' }}
-                        />
-                        <Tooltip
-                          cursor={{ fill: 'transparent' }}
-                          content={({ active, payload }) => {
-                            if (active && payload && payload.length) {
-                              const status = payload[0].payload.name;
-                              const apps = data.statusApplications[status] || [];
-                              const count = payload[0].value;
+                  <CardContent className="px-2 pb-2 pt-0 flex-1 min-h-0">
+                    {computed.totalApplications === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        No matching data
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={computed.funnelData}
+                          layout="vertical"
+                          margin={{ top: 4, right: 62, left: 4, bottom: 0 }}
+                        >
+                          <defs>
+                            <linearGradient id="funnelBlue" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0%" stopColor="#2563EB" />
+                              <stop offset="100%" stopColor="#3B82F6" />
+                            </linearGradient>
+                            <linearGradient id="funnelPurple" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0%" stopColor="#7C3AED" />
+                              <stop offset="100%" stopColor="#A855F7" />
+                            </linearGradient>
+                            <linearGradient id="funnelGreen" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0%" stopColor="#16A34A" />
+                              <stop offset="100%" stopColor="#10B981" />
+                            </linearGradient>
+                            <linearGradient id="funnelRed" x1="0" y1="0" x2="1" y2="0">
+                              <stop offset="0%" stopColor="#EF4444" />
+                              <stop offset="100%" stopColor="#F87171" />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" horizontal={false} />
+                          <XAxis type="number" allowDecimals={false} tick={{ fontSize: 10, fill: "#64748B" }} />
+                          <YAxis
+                            type="category"
+                            dataKey="name"
+                            width={126}
+                            tick={{ fontSize: 10, fill: "#334155" }}
+                          />
+                          <Tooltip
+                            cursor={{ fill: "rgba(99,102,241,0.06)" }}
+                            isAnimationActive={false}
+                            allowEscapeViewBox={{ x: true, y: true }}
+                            wrapperStyle={{ zIndex: 9999, pointerEvents: "none" }}
+                            content={({ active, payload, coordinate }) => {
+                              if (active && payload && payload.length) {
+                                const status = payload[0].payload.name;
+                                const apps = computed.statusApplications[status] || [];
+                                const count = Number(payload[0].value || 0);
+                                const sharePct = getStagePct(count);
 
-                              // Get unique companies with their HR details
-                              const companyMap = new Map();
-                              apps.forEach(app => {
-                                const companyName = app.companies?.name || app.name;
-                                if (!companyMap.has(companyName)) {
-                                  const hrName = app.companies?.hr_name || app.hr_name;
-                                  const hrPhone = app.companies?.hr_phone || app.hr_phone;
-                                  companyMap.set(companyName, {
-                                    name: companyName,
-                                    hr_name: hrName && hrName.trim() !== "" ? hrName : "NA",
-                                    hr_phone: hrPhone && hrPhone.trim() !== "" ? hrPhone : "NA"
-                                  });
-                                }
-                              });
-                              const companiesWithHR = Array.from(companyMap.values());
+                                const companyMap = new Map<
+                                  string,
+                                  { name: string; hr_name: string; hr_phone: string }
+                                >();
+                                apps.forEach((app) => {
+                                  const companyName = getCompanyName(app);
+                                  if (!companyMap.has(companyName)) {
+                                    const hrName = app.companies?.hr_name || app.hr_name;
+                                    const hrPhone = app.companies?.hr_phone || app.hr_phone;
+                                    companyMap.set(companyName, {
+                                      name: companyName,
+                                      hr_name: hrName && hrName.trim() !== "" ? hrName : "NA",
+                                      hr_phone: hrPhone && hrPhone.trim() !== "" ? hrPhone : "NA",
+                                    });
+                                  }
+                                });
+                                const companiesWithHR = Array.from(companyMap.values());
 
-                              return (
-                                <div className="glass-card p-3 max-w-md border-gray-200 bg-white/98 shadow-2xl">
-                                  <div className="space-y-2">
-                                    <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-                                      <div className="w-3 h-3 rounded" style={{
-                                        background: status === "HR Screening Done" ? "hsl(217 91% 60%)" :
-                                          ["Shortlisted", "Interview Scheduled", "Interview Rescheduled"].includes(status) ? "hsl(280 65% 60%)" :
-                                            ["Selected", "Offer Released"].includes(status) ? "hsl(142 71% 45%)" :
-                                              status === "Rejected" ? "hsl(0 84.2% 60.2%)" :
-                                                "hsl(0 0% 45%)"
-                                      }}></div>
-                                      <p className="font-bold text-sm">{status}</p>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2 text-xs mb-2">
-                                      <p className="text-gray-600">Applications:</p>
-                                      <p className="font-bold text-purple-600 text-lg">{count}</p>
-                                      <p className="text-gray-600">Companies:</p>
-                                      <p className="font-semibold">{companiesWithHR.length}</p>
-                                    </div>
-                                    <div className="pt-2 border-t border-gray-200">
-                                      <p className="text-xs font-medium text-gray-600 mb-2">Companies:</p>
-                                      <div className="space-y-1.5">
-                                        {companiesWithHR.slice(0, 4).map((company, idx) => (
-                                          <div key={idx} className="text-xs bg-gradient-to-r from-blue-50 to-purple-50 p-2 rounded border border-gray-100">
-                                            <p className="font-semibold text-gray-900">
-                                              {company.name}
-                                              <span className="text-gray-600 font-normal">
-                                                {" {"}HR Name: {company.hr_name}, HR No: {company.hr_phone}{"}"}
-                                              </span>
-                                            </p>
+                                return (
+                                  <ViewportChartTooltip coordinate={coordinate}>
+                                    <div className="glass-card p-3 w-[340px] max-w-[calc(100vw-24px)] border-gray-200 bg-white/98 shadow-2xl rounded-xl">
+                                      <div className="space-y-2">
+                                        <div className="flex items-center gap-2 pb-1.5 border-b border-gray-200">
+                                          <div
+                                            className="w-2.5 h-2.5 rounded"
+                                            style={{ background: COLORS[status] || "#6B7280" }}
+                                          />
+                                          <p className="font-bold text-sm">{status}</p>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-1 text-xs">
+                                          <p className="text-gray-600">Applications:</p>
+                                          <p className="font-bold text-purple-600">{count} ({sharePct}%)</p>
+                                          <p className="text-gray-600">Companies:</p>
+                                          <p className="font-semibold">{companiesWithHR.length}</p>
+                                        </div>
+                                        {companiesWithHR.length > 0 && (
+                                          <div className="pt-1.5 border-t border-gray-200 space-y-1">
+                                            {companiesWithHR.slice(0, 4).map((company, idx) => (
+                                              <div
+                                                key={idx}
+                                                className="text-xs bg-gradient-to-r from-blue-50 to-purple-50 p-1.5 rounded border border-gray-100"
+                                              >
+                                                <p className="font-semibold text-gray-900">
+                                                  {company.name}
+                                                  <span className="text-gray-600 font-normal">
+                                                    {" {"}HR Name: {company.hr_name}, HR No: {company.hr_phone}
+                                                    {"}"}
+                                                  </span>
+                                                </p>
+                                              </div>
+                                            ))}
+                                            {companiesWithHR.length > 4 && (
+                                              <p className="text-xs text-gray-500 pl-1">
+                                                +{companiesWithHR.length - 4} more
+                                              </p>
+                                            )}
                                           </div>
-                                        ))}
-                                        {companiesWithHR.length > 4 && (
-                                          <p className="text-xs text-gray-500 pl-2 pt-1">+{companiesWithHR.length - 4} more</p>
                                         )}
+                                        <AiKpiInsightBox
+                                          payload={{
+                                            metricKey: `funnel_${status}`,
+                                            title: `Interview Funnel: ${status}`,
+                                            value: `${count} (${sharePct}%)`,
+                                            formulaHint: `(${status} / Total Applications) × 100 = (${count} / ${computed.totalApplications}) × 100 = ${sharePct}%`,
+                                            context: {
+                                              stage: status,
+                                              stage_count: count,
+                                              total_applications: computed.totalApplications,
+                                              unique_companies: companiesWithHR.length,
+                                              why_multiply_100: "Converts the ratio into a percentage (%)",
+                                            },
+                                          }}
+                                        />
                                       </div>
                                     </div>
-                                  </div>
-                                </div>
-                              );
-                            }
-                            return null;
-                          }}
-                        />
-                        <Bar
-                          dataKey="count"
-                          radius={[0, 16, 16, 0]}
-                          barSize={35}
-                          label={{
-                            position: 'right',
-                            fill: '#374151',
-                            fontSize: 12,
-                            fontWeight: 'bold'
-                          }}
-                        >
-                          {data.funnelData.map((entry, index) => {
-                            let fill = "url(#blueGrad)";
-                            if (entry.name === "HR Screening Done") fill = "url(#blueGrad)";
-                            else if (["Shortlisted", "Interview Scheduled", "Interview Rescheduled"].includes(entry.name)) fill = "url(#purpleGrad)";
-                            else if (["Selected", "Offer Released"].includes(entry.name)) fill = "url(#greenGrad)";
-                            else if (entry.name === "Rejected") fill = "url(#redGrad)";
-                            else if (entry.name === "Ghosted") fill = "hsl(0 0% 45%)";
-
-                            return <Cell key={`cell-${index}`} fill={fill} />;
-                          })}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
+                                  </ViewportChartTooltip>
+                                );
+                              }
+                              return null;
+                            }}
+                          />
+                          <Bar dataKey="count" radius={[0, 8, 8, 0]} barSize={18}>
+                            {computed.funnelData.map((entry, index) => {
+                              let fill = "url(#funnelBlue)";
+                              if (entry.name === "HR Screening Done") fill = "url(#funnelBlue)";
+                              else if (
+                                ["Shortlisted", "Interview Scheduled", "Interview Rescheduled"].includes(
+                                  entry.name
+                                )
+                              )
+                                fill = "url(#funnelPurple)";
+                              else if (["Selected", "Offer Released"].includes(entry.name))
+                                fill = "url(#funnelGreen)";
+                              else if (entry.name === "Rejected") fill = "url(#funnelRed)";
+                              else if (entry.name === "Ghosted") fill = "#6B7280";
+                              return <Cell key={`funnel-${index}`} fill={fill} />;
+                            })}
+                            <LabelList
+                              dataKey="displayLabel"
+                              position="right"
+                              style={{ fontSize: 10, fill: "#334155", fontWeight: 600 }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
                   </CardContent>
                 </Card>
 
                 {/* Status Distribution */}
-                <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                      Status Distribution
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="pb-4">
-                    <ResponsiveContainer width="100%" height={280}>
-                      <PieChart>
-                        <Pie
-                          data={pieData}
-                          cx="50%"
-                          cy="50%"
-                          labelLine={false}
-                          label={(entry) => `${entry.name.split(' ')[0]}: ${entry.value}`}
-                          outerRadius={90}
-                          innerRadius={50}
-                          fill="#8884d8"
-                          dataKey="value"
-                        >
-                          {pieData.map((entry, index) => (
-                            <Cell
-                              key={`cell-${index}`}
-                              fill={COLORS[entry.name as keyof typeof COLORS] || "hsl(var(--muted))"}
-                            />
-                          ))}
-                        </Pie>
-                        <Tooltip
-                          content={({ active, payload }) => {
-                            if (active && payload && payload.length) {
-                              const data = payload[0].payload;
-                              const apps = data.applications || [];
-                              const firstApp = apps[0];
-
-                              return (
-                                <div className="glass-card p-3 max-w-sm border-white/30 bg-white/95 shadow-2xl">
-                                  <div className="space-y-2">
-                                    <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-                                      <Building2 className="h-4 w-4 text-purple-600" />
-                                      <p className="font-bold text-sm">{data.name}</p>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2 text-xs">
-                                      <p className="text-gray-600">Count:</p>
-                                      <p className="font-semibold text-purple-600">{data.value}</p>
-                                      {firstApp && (
-                                        <>
-                                          <p className="text-gray-600">Industry:</p>
-                                          <p className="font-medium">{firstApp.industry || firstApp.companies?.industry || "N/A"}</p>
-                                        </>
-                                      )}
-                                    </div>
-                                    <div className="pt-2 border-t border-gray-200">
-                                      <p className="text-xs font-medium text-gray-600 mb-1">Companies:</p>
-                                      <p className="text-xs">{data.companies.slice(0, 3).join(", ")}{data.companies.length > 3 ? ` +${data.companies.length - 3} more` : ""}</p>
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            }
-                            return null;
-                          }}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </CardContent>
-                </Card>
-              </div>
-
-              {/* Timeline & Company Summary Row */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Timeline Chart */}
-                <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                      Application Timeline
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="pb-4">
-                    <ResponsiveContainer width="100%" height={200}>
-                      <LineChart data={data.timelineData}>
-                        <defs>
-                          <linearGradient id="colorGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="hsl(217 91% 60%)" stopOpacity={0.3} />
-                            <stop offset="95%" stopColor="hsl(280 65% 60%)" stopOpacity={0.05} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
-                        <XAxis dataKey="month" tick={{ fontSize: 10 }} />
-                        <YAxis tick={{ fontSize: 10 }} />
-                        <Tooltip
-                          content={({ active, payload }) => {
-                            if (active && payload && payload.length) {
-                              return (
-                                <div className="glass-card p-3 border-white/30 bg-white/95 shadow-2xl">
-                                  <p className="font-bold text-sm">{payload[0].payload.month}</p>
-                                  <p className="text-xs text-gray-600">Applications: <span className="font-semibold text-purple-600">{payload[0].value}</span></p>
-                                </div>
-                              );
-                            }
-                            return null;
-                          }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="count"
-                          stroke="hsl(217 91% 60%)"
-                          strokeWidth={3}
-                          name="Applications"
-                          dot={{ fill: "hsl(217 91% 60%)", r: 4 }}
-                          activeDot={{ r: 6, fill: "hsl(280 65% 60%)" }}
-                          fill="url(#colorGradient)"
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </CardContent>
-                </Card>
-
-                {/* Company Summary */}
-                {selectedCompanies.length === 0 && (
-                  <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                    <CardHeader className="pb-3">
-                      <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                        Company Summary
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[270px] xl:h-full xl:min-h-[220px]">
+                  <CardHeader className="px-3.5 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-purple-600 shrink-0" />
+                      <CardTitle className="text-sm font-bold text-slate-900 leading-tight">
+                        Status Distribution
                       </CardTitle>
-                    </CardHeader>
-                    <CardContent className="pb-4">
-                      <div className="space-y-2 pr-2">
-                        {Object.entries(data.companyCounts)
-                          .sort(([, a], [, b]) => b - a)
-                          .slice(0, 5)
-                          .map(([company, count]) => {
-                            const details = data.companyDetails[company];
-
-                            return (
-                              <div
-                                key={company}
-                                className="group relative flex items-center justify-between p-2 rounded-lg bg-gradient-to-r from-blue-50/80 to-purple-50/80 hover:from-blue-100 hover:to-purple-100 transition-all duration-300 cursor-pointer border border-transparent hover:border-purple-200"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <div className="p-1.5 rounded-lg bg-gradient-to-br from-blue-500 to-purple-500">
-                                    <Building2 className="h-3 w-3 text-white" />
-                                  </div>
-                                  <div>
-                                    <p className="font-semibold text-sm">{company}</p>
-                                    <p className="text-xs text-gray-600">{details?.industry || "N/A"}</p>
-                                  </div>
-                                </div>
-                                <p className="font-bold text-sm text-purple-600">{count}</p>
-                              </div>
-                            );
-                          })}
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-3 pb-2 pt-0 flex-1 min-h-0">
+                    {computed.totalApplications === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        No matching data
                       </div>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
+                    ) : (
+                      <div className="h-full flex items-center gap-2">
+                        <div className="relative w-[54%] h-full min-w-[140px]">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                              <Pie
+                                data={computed.pieData}
+                                cx="50%"
+                                cy="50%"
+                                labelLine={false}
+                                label={({
+                                  cx,
+                                  cy,
+                                  midAngle,
+                                  innerRadius,
+                                  outerRadius,
+                                  percent,
+                                }) => {
+                                  if (!percent || percent < 0.08) return null;
+                                  const rad = Math.PI / 180;
+                                  const r = innerRadius + (outerRadius - innerRadius) * 0.52;
+                                  const x = cx + r * Math.cos(-midAngle * rad);
+                                  const y = cy + r * Math.sin(-midAngle * rad);
+                                  return (
+                                    <text
+                                      x={x}
+                                      y={y}
+                                      fill="#FFFFFF"
+                                      textAnchor="middle"
+                                      dominantBaseline="central"
+                                      fontSize={10}
+                                      fontWeight={700}
+                                    >
+                                      {`${Math.round(percent * 100)}%`}
+                                    </text>
+                                  );
+                                }}
+                                outerRadius="82%"
+                                innerRadius="46%"
+                                paddingAngle={1.5}
+                                dataKey="value"
+                              >
+                                {computed.pieData.map((entry, index) => (
+                                  <Cell
+                                    key={`pie-${index}`}
+                                    fill={COLORS[entry.name] || "#94A3B8"}
+                                  />
+                                ))}
+                              </Pie>
+                              <Tooltip
+                                isAnimationActive={false}
+                                allowEscapeViewBox={{ x: true, y: true }}
+                                wrapperStyle={{ zIndex: 9999, pointerEvents: "none" }}
+                                content={({ active, payload, coordinate }) => {
+                                  if (active && payload && payload.length) {
+                                    const entry = payload[0].payload;
+                                    const firstApp = entry.applications?.[0];
+                                    const pct = getStagePct(Number(entry.value || 0));
 
-              {/* Advanced Analytics Section */}
-              {!analyticsLoading && analyticsData.stageConversionRates && (
-                <div className="space-y-4 mt-6">
+                                    return (
+                                      <ViewportChartTooltip coordinate={coordinate}>
+                                        <div className="glass-card p-3 w-[320px] max-w-[calc(100vw-24px)] border-white/30 bg-white/98 shadow-2xl rounded-xl">
+                                          <div className="space-y-1.5">
+                                            <div className="flex items-center gap-2 pb-1.5 border-b border-gray-200">
+                                              <Building2 className="h-4 w-4 text-purple-600" />
+                                              <p className="font-bold text-sm">{entry.name}</p>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-1 text-xs">
+                                              <p className="text-gray-600">Count:</p>
+                                              <p className="font-semibold text-purple-600">
+                                                {entry.value} ({pct}%)
+                                              </p>
+                                              {firstApp && (
+                                                <>
+                                                  <p className="text-gray-600">Industry:</p>
+                                                  <p className="font-medium">
+                                                    {firstApp.industry || firstApp.companies?.industry || "N/A"}
+                                                  </p>
+                                                </>
+                                              )}
+                                            </div>
+                                            <div className="pt-1.5 border-t border-gray-200">
+                                              <p className="text-xs font-medium text-gray-600 mb-0.5">
+                                                Companies:
+                                              </p>
+                                              <p className="text-xs">
+                                                {entry.companies.slice(0, 3).join(", ")}
+                                                {entry.companies.length > 3
+                                                  ? ` +${entry.companies.length - 3} more`
+                                                  : ""}
+                                              </p>
+                                            </div>
+                                            <AiKpiInsightBox
+                                              payload={{
+                                                metricKey: `pie_${entry.name}`,
+                                                title: `Status Share: ${entry.name}`,
+                                                value: `${pct}%`,
+                                                formulaHint: `(${entry.name} / Total Applications) × 100 = (${entry.value} / ${computed.totalApplications}) × 100 = ${pct}%`,
+                                                context: {
+                                                  status: entry.name,
+                                                  count: entry.value,
+                                                  total_applications: computed.totalApplications,
+                                                  percentage: `${pct}%`,
+                                                  why_multiply_100: "Converts the ratio into a percentage (%)",
+                                                },
+                                              }}
+                                            />
+                                          </div>
+                                        </div>
+                                      </ViewportChartTooltip>
+                                    );
+                                  }
+                                  return null;
+                                }}
+                              />
+                            </PieChart>
+                          </ResponsiveContainer>
+                          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-tight">
+                            <span className="text-xl font-bold text-slate-900">
+                              {computed.totalApplications}
+                            </span>
+                            <span className="text-[9px] font-medium text-slate-500">
+                              Applications
+                            </span>
+                          </div>
+                        </div>
 
-                  {/* Time to Hire Stats */}
-                  {analyticsData.timeToHire.length > 0 && (
-                    <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                      <CardHeader className="pb-3">
-                        <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                          ⏱️ Time to Each Stage (Days)
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="pb-4">
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                          {analyticsData.timeToHire.map((stat) => (
-                            <div key={stat.transition} className="bg-gradient-to-br from-gray-50 to-gray-100 rounded-lg p-3 border border-gray-200">
-                              <p className="text-xs text-gray-600 font-medium mb-1">{stat.transition}</p>
-                              <div className="flex items-baseline gap-2">
-                                <p className="text-xl font-bold text-gray-800">{stat.avg_days}</p>
-                                <p className="text-xs text-gray-500">avg days</p>
-                              </div>
-                              <div className="text-xs text-gray-500 mt-1">
-                                <span>Median: {stat.median_days}d</span>
-                                <span className="mx-1">•</span>
-                                <span>Range: {stat.min_days}-{stat.max_days}d</span>
-                              </div>
-                              <p className="text-xs text-purple-600 mt-1">{stat.sample_size} samples</p>
+                        <div className="w-[46%] space-y-1.5 pr-1">
+                          {computed.pieData.map((entry) => (
+                            <div
+                              key={entry.name}
+                              className="flex items-center gap-1.5 text-[10px] leading-tight"
+                            >
+                              <span
+                                className="h-2.5 w-2.5 rounded-sm shrink-0"
+                                style={{ backgroundColor: COLORS[entry.name] || "#94A3B8" }}
+                              />
+                              <span className="text-slate-700 font-medium truncate">
+                                {entry.shortName}:{" "}
+                                <span className="font-bold text-slate-900">{entry.value}</span>{" "}
+                                <span className="text-slate-500">({entry.pct}%)</span>
+                              </span>
                             </div>
                           ))}
                         </div>
-                      </CardContent>
-                    </Card>
-                  )}
-
-                  {/* Charts Row */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {/* Success by Industry */}
-                    {analyticsData.byIndustry.length > 0 && (
-                      <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                        <CardHeader className="pb-3">
-                          <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                            🏢 Success Rate by Industry
-                          </CardTitle>
-                        </CardHeader>
-                        <CardContent className="pb-4">
-                          <ResponsiveContainer width="100%" height={250}>
-                            <BarChart data={analyticsData.byIndustry.slice(0, 6)} layout="vertical">
-                              <CartesianGrid strokeDasharray="3 3" opacity={0.2} horizontal={false} />
-                              <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10 }} />
-                              <YAxis type="category" dataKey="industry" width={100} tick={{ fontSize: 10 }} />
-                              <Tooltip
-                                content={({ active, payload }) => {
-                                  if (active && payload && payload.length) {
-                                    const d = payload[0].payload;
-                                    return (
-                                      <div className="glass-card p-3 bg-white/98 shadow-xl border-gray-200">
-                                        <p className="font-bold text-sm">{d.industry}</p>
-                                        <p className="text-xs">Apps: {d.total_apps} | Interviews: {d.interviews} | Offers: {d.offers}</p>
-                                        <p className="text-xs text-purple-600">Offer Rate: {d.offer_rate}%</p>
-                                      </div>
-                                    );
-                                  }
-                                  return null;
-                                }}
-                              />
-                              <Bar dataKey="offer_rate" fill="hsl(142 71% 45%)" radius={[0, 8, 8, 0]} name="Offer Rate %" />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </CardContent>
-                      </Card>
+                      </div>
                     )}
+                  </CardContent>
+                </Card>
 
-                    {/* Success by Day of Week */}
-                    {analyticsData.byDayOfWeek.length > 0 && (
-                      <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                        <CardHeader className="pb-3">
-                          <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                            📅 Best Day to Apply
-                          </CardTitle>
-                        </CardHeader>
-                        <CardContent className="pb-4">
-                          <ResponsiveContainer width="100%" height={250}>
-                            <BarChart data={analyticsData.byDayOfWeek}>
-                              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                              <XAxis dataKey="day_of_week" tick={{ fontSize: 10 }} />
-                              <YAxis tick={{ fontSize: 10 }} />
-                              <Tooltip
-                                content={({ active, payload }) => {
-                                  if (active && payload && payload.length) {
-                                    const d = payload[0].payload;
-                                    return (
-                                      <div className="glass-card p-3 bg-white/98 shadow-xl border-gray-200">
-                                        <p className="font-bold text-sm">{d.day_of_week}</p>
-                                        <p className="text-xs">Applications: {d.applications}</p>
-                                        <p className="text-xs">Response Rate: {d.response_rate}%</p>
-                                        <p className="text-xs text-purple-600">Interview Rate: {d.interview_rate}%</p>
-                                      </div>
-                                    );
-                                  }
-                                  return null;
-                                }}
-                              />
-                              <Bar dataKey="applications" fill="hsl(217 91% 60%)" radius={[8, 8, 0, 0]} name="Applications" />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </CardContent>
-                      </Card>
-                    )}
-                  </div>
+                {/* Application Timeline */}
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[270px] xl:h-full xl:min-h-[220px]">
+                  <CardHeader className="px-3.5 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className="h-4 w-4 text-indigo-600 shrink-0" />
+                      <div>
+                        <CardTitle className="text-sm font-bold text-slate-900 leading-tight">
+                          Application Timeline
+                        </CardTitle>
+                        <p className="text-[10px] text-slate-500">Monthly application trend</p>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-2 pb-2 pt-0 flex-1 min-h-0">
+                    {computed.timelineData.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        No matching data
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart
+                          data={computed.timelineData}
+                          margin={{ top: 18, right: 14, left: -18, bottom: 0 }}
+                        >
+                          <defs>
+                            <linearGradient id="timelineFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#2563EB" stopOpacity={0.28} />
+                              <stop offset="95%" stopColor="#2563EB" stopOpacity={0.02} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                          <XAxis dataKey="month" tick={{ fontSize: 10, fill: "#64748B" }} />
+                          <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#64748B" }} />
+                          <Tooltip
+                            isAnimationActive={false}
+                            allowEscapeViewBox={{ x: true, y: true }}
+                            wrapperStyle={{ zIndex: 9999, pointerEvents: "none" }}
+                            content={({ active, payload, coordinate }) => {
+                              if (active && payload && payload.length) {
+                                const monthLabel = payload[0].payload.month;
+                                const countVal = Number(payload[0].value || 0);
+                                const monthsTracked = computed.timelineData.length || 1;
+                                const monthlyAvg =
+                                  Math.round((computed.totalApplications / monthsTracked) * 10) / 10;
 
-                  {/* Second Charts Row */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {/* Success by Company Size */}
-                    {analyticsData.byCompanySize.length > 0 && (
-                      <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                        <CardHeader className="pb-3">
-                          <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                            📏 Success by Company Size
-                          </CardTitle>
-                        </CardHeader>
-                        <CardContent className="pb-4">
-                          <ResponsiveContainer width="100%" height={250}>
-                            <BarChart data={analyticsData.byCompanySize}>
-                              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                              <XAxis dataKey="company_size" tick={{ fontSize: 9 }} angle={-15} textAnchor="end" height={60} />
-                              <YAxis tick={{ fontSize: 10 }} />
-                              <Tooltip
-                                content={({ active, payload }) => {
-                                  if (active && payload && payload.length) {
-                                    const d = payload[0].payload;
-                                    return (
-                                      <div className="glass-card p-3 bg-white/98 shadow-xl border-gray-200">
-                                        <p className="font-bold text-sm">{d.company_size}</p>
-                                        <p className="text-xs">Total: {d.total_apps} | Interviews: {d.interviews}</p>
-                                        <p className="text-xs text-green-600">Interview Rate: {d.interview_rate}%</p>
-                                        <p className="text-xs text-purple-600">Offer Rate: {d.offer_rate}%</p>
-                                      </div>
-                                    );
-                                  }
-                                  return null;
-                                }}
-                              />
-                              <Bar dataKey="interview_rate" fill="hsl(280 65% 60%)" radius={[8, 8, 0, 0]} name="Interview Rate %" />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </CardContent>
-                      </Card>
+                                return (
+                                  <ViewportChartTooltip coordinate={coordinate}>
+                                    <div className="glass-card p-3 w-[310px] max-w-[calc(100vw-24px)] border-white/30 bg-white/98 shadow-2xl rounded-xl">
+                                      <p className="font-bold text-sm">{monthLabel}</p>
+                                      <p className="text-xs text-gray-600">
+                                        Applications:{" "}
+                                        <span className="font-semibold text-purple-600">{countVal}</span>
+                                      </p>
+                                      <AiKpiInsightBox
+                                        payload={{
+                                          metricKey: `timeline_${monthLabel}`,
+                                          title: `Applications in ${monthLabel}`,
+                                          value: countVal,
+                                          formulaHint: `Monthly Average = Total Applications / Months Tracked = ${computed.totalApplications} / ${monthsTracked} = ${monthlyAvg}; ${monthLabel} Count = ${countVal}`,
+                                          context: {
+                                            month: monthLabel,
+                                            monthly_applications: countVal,
+                                            total_applications: computed.totalApplications,
+                                            months_tracked: monthsTracked,
+                                            monthly_average: monthlyAvg,
+                                          },
+                                        }}
+                                      />
+                                    </div>
+                                  </ViewportChartTooltip>
+                                );
+                              }
+                              return null;
+                            }}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="count"
+                            stroke="#2563EB"
+                            strokeWidth={2.5}
+                            fill="url(#timelineFill)"
+                            dot={{ fill: "#2563EB", r: 4, stroke: "#FFFFFF", strokeWidth: 1.5 }}
+                            activeDot={{ r: 5.5, fill: "#7C3AED" }}
+                          >
+                            <LabelList
+                              dataKey="count"
+                              position="top"
+                              offset={8}
+                              style={{ fontSize: 10, fill: "#1E3A8A", fontWeight: 700 }}
+                            />
+                          </Area>
+                        </AreaChart>
+                      </ResponsiveContainer>
                     )}
+                  </CardContent>
+                </Card>
+              </div>
 
-                    {/* ATS Score Correlation */}
-                    {analyticsData.atsCorrelation.length > 0 && (
-                      <Card className="glass-card border-white/20 bg-white/95 shadow-2xl">
-                        <CardHeader className="pb-3">
-                          <CardTitle className="text-lg bg-gradient-to-r from-blue-600 via-purple-600 to-pink-600 bg-clip-text text-transparent font-bold">
-                            🎯 ATS Score vs. Success
-                          </CardTitle>
-                        </CardHeader>
-                        <CardContent className="pb-4">
-                          <ResponsiveContainer width="100%" height={250}>
-                            <BarChart data={analyticsData.atsCorrelation}>
-                              <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                              <XAxis dataKey="score_range" tick={{ fontSize: 9 }} angle={-10} textAnchor="end" height={50} />
-                              <YAxis tick={{ fontSize: 10 }} domain={[0, 100]} />
-                              <Tooltip
-                                content={({ active, payload }) => {
-                                  if (active && payload && payload.length) {
-                                    const d = payload[0].payload;
-                                    return (
-                                      <div className="glass-card p-3 bg-white/98 shadow-xl border-gray-200">
-                                        <p className="font-bold text-sm">{d.score_range}</p>
-                                        <p className="text-xs">Total: {d.total_apps} apps</p>
-                                        <p className="text-xs text-blue-600">Interview Rate: {d.interview_rate}%</p>
-                                        <p className="text-xs text-green-600">Offer Rate: {d.offer_rate}%</p>
+              {/* Row 7: 5-Column Bottom Analytics Row */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 xl:flex-1 xl:min-h-0">
+                {/* 1. Company Summary */}
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
+                  <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <Building2 className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                      <div>
+                        <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
+                          Company Summary
+                        </CardTitle>
+                        <p className="text-[10px] text-slate-500">Applications by company</p>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-2.5 pb-2.5 pt-1 flex-1 min-h-0">
+                    <UiTooltipProvider>
+                      {Object.keys(computed.companyCounts).length === 0 ? (
+                        <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                          No matching data
+                        </div>
+                      ) : (
+                        <div className="h-full flex flex-col justify-between gap-1.5">
+                          {Object.entries(computed.companyCounts)
+                            .sort(([, a], [, b]) => b - a)
+                            .slice(0, 5)
+                            .map(([company, count]) => {
+                              const details = computed.companyDetails[company];
+                              const sharePct = getStagePct(count);
+
+                              return (
+                                <UiTooltip key={company} delayDuration={150}>
+                                  <UiTooltipTrigger asChild>
+                                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-gradient-to-r from-blue-50/70 to-purple-50/70 hover:from-blue-100/80 hover:to-purple-100/80 transition-colors cursor-pointer border border-transparent hover:border-purple-200">
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <div className="p-1 rounded bg-blue-100/90 text-blue-600 shrink-0">
+                                          <Building2 className="h-3 w-3" />
+                                        </div>
+                                        <p className="font-semibold text-[11px] text-slate-800 truncate">
+                                          {company}
+                                        </p>
                                       </div>
-                                    );
-                                  }
-                                  return null;
-                                }}
-                              />
-                              <Legend />
-                              <Bar dataKey="interview_rate" fill="hsl(217 91% 60%)" radius={[8, 8, 0, 0]} name="Interview %" />
-                              <Bar dataKey="offer_rate" fill="hsl(142 71% 45%)" radius={[8, 8, 0, 0]} name="Offer %" />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </CardContent>
-                      </Card>
+                                      <span className="font-bold text-xs text-purple-700 bg-purple-100/80 px-1.5 py-0.5 rounded min-w-[22px] text-center shrink-0">
+                                        {count}
+                                      </span>
+                                    </div>
+                                  </UiTooltipTrigger>
+                                  <UiTooltipContent
+                                    side="top"
+                                    className="glass-card border-gray-200 bg-white/98 shadow-2xl p-3 max-w-sm z-50"
+                                  >
+                                    <div className="space-y-1">
+                                      <p className="font-bold text-sm text-gray-900">{company}</p>
+                                      <p className="text-xs text-gray-600">
+                                        Industry:{" "}
+                                        <span className="font-medium text-gray-800">
+                                          {details?.industry || "N/A"}
+                                        </span>{" "}
+                                        • Applications:{" "}
+                                        <span className="font-semibold text-purple-600">{count}</span>
+                                      </p>
+                                      <AiKpiInsightBox
+                                        payload={{
+                                          metricKey: `company_summary_${company}`,
+                                          title: `Company Summary: ${company}`,
+                                          value: `${count} (${sharePct}%)`,
+                                          formulaHint: `(Company Applications / Total Applications) × 100 = (${count} / ${computed.totalApplications}) × 100 = ${sharePct}%`,
+                                          context: {
+                                            company,
+                                            applications_at_company: count,
+                                            total_applications: computed.totalApplications,
+                                            industry: details?.industry || "N/A",
+                                            why_multiply_100: "Converts the ratio into a percentage (%)",
+                                          },
+                                        }}
+                                      />
+                                    </div>
+                                  </UiTooltipContent>
+                                </UiTooltip>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </UiTooltipProvider>
+                  </CardContent>
+                </Card>
+
+                {/* 2. Success Rate by Industry */}
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
+                  <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <BarChart3 className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                      <div>
+                        <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
+                          Success Rate by Industry
+                        </CardTitle>
+                        <p className="text-[10px] text-slate-500">
+                          Offer/Selection success rate by industry
+                        </p>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-1.5 pb-2 pt-0 flex-1 min-h-0">
+                    {computed.byIndustry.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        No matching data
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={computed.byIndustry}
+                          layout="vertical"
+                          margin={{ top: 4, right: 36, left: 0, bottom: 0 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" horizontal={false} />
+                          <XAxis
+                            type="number"
+                            domain={[0, 100]}
+                            tick={{ fontSize: 9, fill: "#64748B" }}
+                            tickFormatter={(v) => `${v}%`}
+                          />
+                          <YAxis
+                            type="category"
+                            dataKey="industry"
+                            width={88}
+                            tick={{ fontSize: 9, fill: "#334155" }}
+                            tickFormatter={(val: string) =>
+                              val.length > 13 ? `${val.slice(0, 12)}…` : val
+                            }
+                          />
+                          <Tooltip
+                            isAnimationActive={false}
+                            allowEscapeViewBox={{ x: true, y: true }}
+                            wrapperStyle={{ zIndex: 9999, pointerEvents: "none" }}
+                            content={({ active, payload, coordinate }) => {
+                              if (active && payload && payload.length) {
+                                const d = payload[0].payload;
+                                return (
+                                  <ViewportChartTooltip coordinate={coordinate} preferTop>
+                                    <div className="glass-card p-3 w-[310px] max-w-[calc(100vw-24px)] bg-white/98 shadow-2xl border-gray-200 rounded-xl">
+                                      <p className="font-bold text-sm">{d.industry}</p>
+                                      <p className="text-xs">
+                                        Apps: {d.total_apps} | Interviews: {d.interviews} | Offers:{" "}
+                                        {d.offers}
+                                      </p>
+                                      <p className="text-xs text-green-600 font-semibold">
+                                        Offer Rate: {d.offer_rate}%
+                                      </p>
+                                      <AiKpiInsightBox
+                                        payload={{
+                                          metricKey: `industry_${d.industry}`,
+                                          title: `Success Rate by Industry: ${d.industry}`,
+                                          value: `${d.offer_rate}%`,
+                                          formulaHint: `(Offers / Industry Apps) × 100 = (${d.offers} / ${d.total_apps}) × 100 = ${d.offer_rate}%`,
+                                          context: {
+                                            industry: d.industry,
+                                            total_apps: d.total_apps,
+                                            interviews: d.interviews,
+                                            offers: d.offers,
+                                            offer_rate: d.offer_rate,
+                                            why_multiply_100: "Converts the ratio into a percentage (%)",
+                                          },
+                                        }}
+                                      />
+                                    </div>
+                                  </ViewportChartTooltip>
+                                );
+                              }
+                              return null;
+                            }}
+                          />
+                          <Bar
+                            dataKey="offer_rate"
+                            fill="#16A34A"
+                            radius={[0, 6, 6, 0]}
+                            barSize={16}
+                            name="Offer Rate %"
+                          >
+                            <LabelList
+                              dataKey="offer_rate"
+                              position="right"
+                              formatter={(value: unknown) => `${value ?? 0}%`}
+                              style={{ fontSize: 9, fill: "#1E293B", fontWeight: 700 }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
                     )}
-                  </div>
-                </div>
-              )}
+                  </CardContent>
+                </Card>
+
+                {/* 3. Best Day to Apply */}
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
+                  <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                      <div>
+                        <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
+                          Best Day to Apply
+                        </CardTitle>
+                        <p className="text-[10px] text-slate-500">Application count by day of week</p>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-1.5 pb-2 pt-0 flex-1 min-h-0">
+                    {computed.totalApplications === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        No matching data
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={computed.byDayOfWeek}
+                          margin={{ top: 16, right: 6, left: -24, bottom: 0 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                          <XAxis dataKey="shortDay" tick={{ fontSize: 10, fill: "#334155" }} />
+                          <YAxis allowDecimals={false} tick={{ fontSize: 9, fill: "#64748B" }} />
+                          <Tooltip
+                            isAnimationActive={false}
+                            allowEscapeViewBox={{ x: true, y: true }}
+                            wrapperStyle={{ zIndex: 9999, pointerEvents: "none" }}
+                            content={({ active, payload, coordinate }) => {
+                              if (active && payload && payload.length) {
+                                const d = payload[0].payload;
+                                return (
+                                  <ViewportChartTooltip coordinate={coordinate} preferTop>
+                                    <div className="glass-card p-3 w-[310px] max-w-[calc(100vw-24px)] bg-white/98 shadow-2xl border-gray-200 rounded-xl">
+                                      <p className="font-bold text-sm">{d.day_of_week}</p>
+                                      <p className="text-xs">Applications: {d.applications}</p>
+                                      <p className="text-xs">Response Rate: {d.response_rate}%</p>
+                                      <p className="text-xs text-purple-600">
+                                        Interview Rate: {d.interview_rate}%
+                                      </p>
+                                      <AiKpiInsightBox
+                                        payload={{
+                                          metricKey: `day_of_week_${d.day_of_week}`,
+                                          title: `Best Day to Apply: ${d.day_of_week}`,
+                                          value: `${d.applications} apps`,
+                                          formulaHint: `(Responses / Day Apps) × 100 = (${d.responses} / ${d.applications}) × 100 = ${d.response_rate}%; (Interviews / Day Apps) × 100 = (${d.interviews} / ${d.applications}) × 100 = ${d.interview_rate}%`,
+                                          context: {
+                                            day_of_week: d.day_of_week,
+                                            applications: d.applications,
+                                            responses: d.responses,
+                                            interviews: d.interviews,
+                                            response_rate: d.response_rate,
+                                            interview_rate: d.interview_rate,
+                                            why_multiply_100: "Converts each ratio into a percentage (%)",
+                                          },
+                                        }}
+                                      />
+                                    </div>
+                                  </ViewportChartTooltip>
+                                );
+                              }
+                              return null;
+                            }}
+                          />
+                          <Bar
+                            dataKey="applications"
+                            fill="#2563EB"
+                            radius={[6, 6, 0, 0]}
+                            name="Applications"
+                          >
+                            <LabelList
+                              dataKey="applications"
+                              position="top"
+                              style={{ fontSize: 10, fill: "#1E293B", fontWeight: 700 }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* 4. Success by Company Size */}
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
+                  <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <Layers className="h-3.5 w-3.5 text-purple-600 shrink-0" />
+                      <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
+                        Success by Company Size
+                      </CardTitle>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-1.5 pb-2 pt-0 flex-1 min-h-0">
+                    {computed.byCompanySize.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        No matching data
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={computed.byCompanySize}
+                          margin={{ top: 18, right: 6, left: -14, bottom: 2 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                          <XAxis
+                            dataKey="shortLabel"
+                            tick={{ fontSize: 8.5, fill: "#334155" }}
+                            interval={0}
+                            tickFormatter={(val: string) =>
+                              val.length > 10 ? `${val.slice(0, 9)}…` : val
+                            }
+                          />
+                          <YAxis
+                            domain={[0, 100]}
+                            tick={{ fontSize: 9, fill: "#64748B" }}
+                            tickFormatter={(v) => `${v}%`}
+                          />
+                          <Tooltip
+                            isAnimationActive={false}
+                            allowEscapeViewBox={{ x: true, y: true }}
+                            wrapperStyle={{ zIndex: 9999, pointerEvents: "none" }}
+                            content={({ active, payload, coordinate }) => {
+                              if (active && payload && payload.length) {
+                                const d = payload[0].payload;
+                                return (
+                                  <ViewportChartTooltip coordinate={coordinate} preferTop>
+                                    <div className="glass-card p-3 w-[310px] max-w-[calc(100vw-24px)] bg-white/98 shadow-2xl border-gray-200 rounded-xl">
+                                      <p className="font-bold text-sm">{d.company_size}</p>
+                                      <p className="text-xs">
+                                        Total: {d.total_apps} | Interviews: {d.interviews}
+                                      </p>
+                                      <p className="text-xs text-purple-600 font-semibold">
+                                        Interview Rate: {d.interview_rate}%
+                                      </p>
+                                      <p className="text-xs text-green-600">
+                                        Offer Rate: {d.offer_rate}%
+                                      </p>
+                                      <AiKpiInsightBox
+                                        payload={{
+                                          metricKey: `company_size_${d.company_size}`,
+                                          title: `Company Size: ${d.company_size}`,
+                                          value: `${d.interview_rate}% interview rate`,
+                                          formulaHint: `(Interviews / Company Size Apps) × 100 = (${d.interviews} / ${d.total_apps}) × 100 = ${d.interview_rate}%; (Offers / Company Size Apps) × 100 = (${d.offers} / ${d.total_apps}) × 100 = ${d.offer_rate}%`,
+                                          context: {
+                                            company_size: d.company_size,
+                                            total_apps: d.total_apps,
+                                            interviews: d.interviews,
+                                            offers: d.offers,
+                                            interview_rate: d.interview_rate,
+                                            offer_rate: d.offer_rate,
+                                            why_multiply_100: "Converts each ratio into a percentage (%)",
+                                          },
+                                        }}
+                                      />
+                                    </div>
+                                  </ViewportChartTooltip>
+                                );
+                              }
+                              return null;
+                            }}
+                          />
+                          <Bar
+                            dataKey="interview_rate"
+                            fill="#9333EA"
+                            radius={[6, 6, 0, 0]}
+                            name="Interview Rate %"
+                          >
+                            <LabelList
+                              dataKey="interview_rate"
+                              position="top"
+                              formatter={(value: unknown) => `${value ?? 0}%`}
+                              style={{ fontSize: 9, fill: "#1E293B", fontWeight: 700 }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* 5. ATS Score vs. Success */}
+                <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
+                  <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <Target className="h-3.5 w-3.5 text-purple-600 shrink-0" />
+                      <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
+                        ATS Score vs. Success
+                      </CardTitle>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="px-1.5 pb-2 pt-0 flex-1 min-h-0">
+                    {computed.atsCorrelation.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                        No matching data
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={computed.atsCorrelation}
+                          margin={{ top: 18, right: 6, left: -14, bottom: 0 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                          <XAxis
+                            dataKey="shortLabel"
+                            tick={{ fontSize: 9, fill: "#334155" }}
+                            interval={0}
+                          />
+                          <YAxis
+                            domain={[0, 100]}
+                            tick={{ fontSize: 9, fill: "#64748B" }}
+                            tickFormatter={(v) => `${v}%`}
+                          />
+                          <Tooltip
+                            isAnimationActive={false}
+                            allowEscapeViewBox={{ x: true, y: true }}
+                            wrapperStyle={{ zIndex: 9999, pointerEvents: "none" }}
+                            content={({ active, payload, coordinate }) => {
+                              if (active && payload && payload.length) {
+                                const d = payload[0].payload;
+                                return (
+                                  <ViewportChartTooltip coordinate={coordinate} preferTop>
+                                    <div className="glass-card p-3 w-[310px] max-w-[calc(100vw-24px)] bg-white/98 shadow-2xl border-gray-200 rounded-xl">
+                                      <p className="font-bold text-sm">{d.score_range}</p>
+                                      <p className="text-xs">Total: {d.total_apps} apps</p>
+                                      <p className="text-xs text-blue-600">
+                                        Interview Rate: {d.interview_rate}%
+                                      </p>
+                                      <p className="text-xs text-green-600">
+                                        Offer Rate: {d.offer_rate}%
+                                      </p>
+                                      <AiKpiInsightBox
+                                        payload={{
+                                          metricKey: `ats_bucket_${d.score_range}`,
+                                          title: `ATS Score Range: ${d.score_range}`,
+                                          value: `${d.interview_rate}% interview / ${d.offer_rate}% offer`,
+                                          formulaHint: `(Interviews / Score Bucket Apps) × 100 = (${d.interviews} / ${d.total_apps}) × 100 = ${d.interview_rate}%; (Offers / Score Bucket Apps) × 100 = (${d.offers} / ${d.total_apps}) × 100 = ${d.offer_rate}%`,
+                                          context: {
+                                            score_range: d.score_range,
+                                            total_apps: d.total_apps,
+                                            interviews: d.interviews,
+                                            offers: d.offers,
+                                            interview_rate: d.interview_rate,
+                                            offer_rate: d.offer_rate,
+                                            why_multiply_100: "Converts each ratio into a percentage (%)",
+                                          },
+                                        }}
+                                      />
+                                    </div>
+                                  </ViewportChartTooltip>
+                                );
+                              }
+                              return null;
+                            }}
+                          />
+                          <Legend
+                            iconSize={8}
+                            wrapperStyle={{ fontSize: 10, paddingTop: 2 }}
+                          />
+                          <Bar
+                            dataKey="interview_rate"
+                            fill="#2563EB"
+                            radius={[5, 5, 0, 0]}
+                            name="Interview %"
+                          >
+                            <LabelList
+                              dataKey="interview_rate"
+                              position="top"
+                              formatter={(value: unknown) => `${value ?? 0}%`}
+                              style={{ fontSize: 8.5, fill: "#1E293B", fontWeight: 700 }}
+                            />
+                          </Bar>
+                          <Bar
+                            dataKey="offer_rate"
+                            fill="#16A34A"
+                            radius={[5, 5, 0, 0]}
+                            name="Offer %"
+                          >
+                            <LabelList
+                              dataKey="offer_rate"
+                              position="top"
+                              formatter={(value: unknown) => `${value ?? 0}%`}
+                              style={{ fontSize: 8.5, fill: "#1E293B", fontWeight: 700 }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
             </div>
           )}
         </div>

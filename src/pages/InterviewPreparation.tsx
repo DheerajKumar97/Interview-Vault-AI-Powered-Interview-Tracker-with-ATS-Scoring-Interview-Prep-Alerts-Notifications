@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Upload, ArrowLeft, FileText, Building2, MessageSquare, Loader2, Key } from "lucide-react";
 import Header from "@/components/Header";
+import CurrentAIModelBadge, { AIModelStatus } from "@/components/CurrentAIModelBadge";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "sonner";
 import {
@@ -40,6 +41,8 @@ const InterviewPreparation = () => {
     const [customApiKey, setCustomApiKey] = useState<string>("");
     const [showApiKeyInput, setShowApiKeyInput] = useState<boolean>(false);
     const [userId, setUserId] = useState<string | null>(null);
+    const [activeModel, setActiveModel] = useState<string | null>(null);
+    const [modelStatus, setModelStatus] = useState<AIModelStatus | null>(null);
 
     useEffect(() => {
         const initUser = async () => {
@@ -266,6 +269,7 @@ const InterviewPreparation = () => {
         }
 
         setGeneratingQuestions(true);
+        setModelStatus("active");
         try {
             const selectedApp = applications.find(app => app.id === selectedCompanyId);
             if (!selectedApp || !selectedApp.job_description) {
@@ -296,6 +300,10 @@ const InterviewPreparation = () => {
 
                 const errorData = await response.json().catch(() => ({}));
 
+                if (errorData.code === "ALL_MODELS_FAILED" || response.status === 503) {
+                    setModelStatus("error");
+                }
+
                 if (errorData.requiresKey) {
                     setShowApiKeyInput(true);
                     toast.error(t("API limit reached or key missing. Please enter your own API key."));
@@ -310,6 +318,10 @@ const InterviewPreparation = () => {
             console.log(data.questions);
             console.log("=== END RESPONSE ===");
             setInterviewQuestions(data.questions);
+            if (data.model) {
+                setActiveModel(data.model);
+            }
+            setModelStatus("active");
             toast.success(t("Interview questions generated!"));
 
             if (customApiKey) {
@@ -486,23 +498,30 @@ const InterviewPreparation = () => {
                                 </Select>
                             </div>
 
-                            <Button
-                                onClick={generateInterviewQuestions}
-                                disabled={!selectedCompanyId || !resumeText || generatingQuestions}
-                                className="bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shadow-md hover:shadow-lg transition-all"
-                            >
-                                {generatingQuestions ? (
-                                    <>
-                                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                        Generating...
-                                    </>
-                                ) : (
-                                    <>
-                                        <MessageSquare className="mr-2 h-4 w-4" />
-                                        Generate Questions
-                                    </>
-                                )}
-                            </Button>
+                            <div className="flex flex-col items-stretch gap-2 w-full sm:w-auto sm:min-w-[240px] shrink-0">
+                                <CurrentAIModelBadge
+                                    model={activeModel}
+                                    status={modelStatus}
+                                    isGenerating={generatingQuestions}
+                                />
+                                <Button
+                                    onClick={generateInterviewQuestions}
+                                    disabled={!selectedCompanyId || !resumeText || generatingQuestions}
+                                    className="bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shadow-md hover:shadow-lg transition-all w-full"
+                                >
+                                    {generatingQuestions ? (
+                                        <>
+                                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                            Generating...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <MessageSquare className="mr-2 h-4 w-4" />
+                                            Generate Questions
+                                        </>
+                                    )}
+                                </Button>
+                            </div>
                         </div>
 
                         {showApiKeyInput && (
