@@ -26,54 +26,43 @@ except ImportError:
 
 async def generate_embedding(text: str) -> List[float]:
     """
-    Generate embedding vector using OpenAI text-embedding-3-small model.
-    
-    Args:
-        text: Text to embed (max ~8000 tokens)
-    
-    Returns:
-        List of 1536 floats representing the embedding vector
+    Generate embedding vector using the configured OPEN_AI_EMBEDDING_MODEL.
+    Uses the shared OpenAI client via the centralized model manager (embedding models
+    are intentionally isolated from the OPEN_AI_MODEL chat fallback list).
     """
-    from openai import AsyncOpenAI
-    
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY, timeout=30.0)
-    
+    from services.openai_model_manager import execute_embedding
+
     # Truncate very long text to avoid token limits
     truncated_text = text[:8000] if len(text) > 8000 else text
-    
-    response = await client.embeddings.create(
-        model="text-embedding-3-small",
-        input=truncated_text
+
+    response = await execute_embedding(
+        input_data=truncated_text,
+        operation="embedding_single",
+        timeout=30.0,
     )
-    
+
     return response.data[0].embedding
 
 
 async def generate_embeddings_batch(texts: List[str]) -> List[List[float]]:
     """
     Generate embeddings for multiple texts in a single API call (more efficient).
-    
-    Args:
-        texts: List of texts to embed
-    
-    Returns:
-        List of embedding vectors
+    Uses the shared OpenAI client via the centralized model manager.
     """
-    from openai import AsyncOpenAI
-    
+    from services.openai_model_manager import execute_embedding
+
     if not texts:
         return []
-    
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY, timeout=60.0)
-    
+
     # Truncate each text
     truncated_texts = [t[:8000] if len(t) > 8000 else t for t in texts]
-    
-    response = await client.embeddings.create(
-        model="text-embedding-3-small",
-        input=truncated_texts
+
+    response = await execute_embedding(
+        input_data=truncated_texts,
+        operation="embedding_batch",
+        timeout=60.0,
     )
-    
+
     # Sort by index to maintain order
     sorted_data = sorted(response.data, key=lambda x: x.index)
     return [item.embedding for item in sorted_data]

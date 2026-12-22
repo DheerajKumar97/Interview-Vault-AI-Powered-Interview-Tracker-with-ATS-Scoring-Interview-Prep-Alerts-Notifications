@@ -36,7 +36,9 @@ async def prewarm_resources() -> dict[str, bool]:
         print(f"   Warning: Supabase client pre-warm skipped: {exc}", flush=True)
 
     try:
-        from openai import AsyncOpenAI  # noqa: F401
+        from services.openai_model_manager import get_openai_client
+        if settings.OPENAI_API_KEY:
+            get_openai_client()
         import services.langgraph_agent  # noqa: F401
         warmed["ai_modules"] = True
     except Exception as exc:
@@ -68,6 +70,14 @@ async def lifespan(app: FastAPI):
     for key, is_set in validation.items():
         status = "" if is_set else ""
         print(f"   {status} {key}: {'Found' if is_set else 'Missing'}", flush=True)
+
+    # Validate OpenAI model configuration at startup (fails fast on missing/malformed OPEN_AI_MODEL)
+    configured_models = settings.validate_openai_models()
+    print(
+        f"   OPEN_AI_MODEL validated: primary={configured_models[0]}, "
+        f"fallbacks={len(configured_models) - 1}",
+        flush=True,
+    )
 
     warmed = await prewarm_resources()
     _resources_initialized = True

@@ -269,7 +269,12 @@ def extract_citations(results: List[Dict[str, Any]]) -> List[Dict[str, str]]:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 import json
-from openai import AsyncOpenAI
+from services.openai_model_manager import (
+    USER_FRIENDLY_ALL_MODELS_FAILED,
+    AllModelsFailedError,
+    NonRetryableAIError,
+    execute_chat_completion,
+)
 
 # Maximum reasoning iterations to prevent infinite loops
 MAX_ITERATIONS = 3
@@ -332,8 +337,6 @@ async def run_react_agent(
     Returns:
         Tuple of (final_answer, citations, thought_process)
     """
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-    
     all_citations = []
     thought_process = []
     messages = [
@@ -370,15 +373,16 @@ Be thorough but efficient - don't search more than necessary."""
         print(f"\n📍 Iteration {iteration}/{MAX_ITERATIONS}")
         
         try:
-            # Call OpenAI with function calling
-            response = await client.chat.completions.create(
-                model="gpt-4o-mini",
+            # Call OpenAI with function calling via centralized fallback manager
+            ai_result = await execute_chat_completion(
                 messages=messages,
                 tools=AGENT_TOOLS,
                 tool_choice="auto",
                 temperature=0.7,
-                max_tokens=1500
+                max_tokens=1500,
+                operation="web_agent_react"
             )
+            response = ai_result.value
             
             assistant_message = response.choices[0].message
             
@@ -453,6 +457,10 @@ Be thorough but efficient - don't search more than necessary."""
                 
                 return (final_answer, unique_citations[:5], thought_process)
                 
+        except (AllModelsFailedError, NonRetryableAIError) as e:
+            print(f" ReAct AI error: {type(e).__name__}")
+            thought_process.append(f"⚠️ {USER_FRIENDLY_ALL_MODELS_FAILED}")
+            break
         except Exception as e:
             print(f" ReAct iteration error: {str(e)}")
             thought_process.append(f"⚠️ Error: {str(e)}")
@@ -471,9 +479,9 @@ Be thorough but efficient - don't search more than necessary."""
         summary = await call_openai_api(
             prompt=f"Based on the following search results, provide a comprehensive answer to: {query}\n\n{all_context}",
             system_prompt="You are a career advisor. Synthesize the information and provide a helpful, well-structured answer.",
-            model="gpt-4o-mini",
             temperature=0.7,
-            max_tokens=1500
+            max_tokens=1500,
+            operation="web_agent_summary"
         )
         
         # Deduplicate citations
@@ -568,9 +576,9 @@ Provide a helpful, well-structured answer."""
     response = await call_openai_api(
         prompt=prompt,
         system_prompt="You are a career advisor helping job seekers.",
-        model="gpt-4o-mini",
         temperature=0.7,
-        max_tokens=1500
+        max_tokens=1500,
+        operation="web_agent_fallback_search"
     )
     
     citations = extract_citations(results)

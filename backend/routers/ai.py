@@ -6,10 +6,20 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from config import settings
-from services.ai_service import call_openai_api, truncate_text
+from config import ConfigurationError, settings
+from services.ai_service import (
+    call_openai_api,
+    call_openai_api_with_metadata,
+    truncate_text,
+)
+from services.openai_model_manager import (
+    USER_FRIENDLY_ALL_MODELS_FAILED,
+    AllModelsFailedError,
+    NonRetryableAIError,
+)
 from services.supabase_service import get_admin_client
 from services.rag_service import search_user_context
 from services.web_agent_service import should_trigger_web_agent, get_web_agent_response
@@ -170,9 +180,9 @@ async def clean_resume_text(raw_text: str) -> str:
     return await call_openai_api(
         prompt=raw_text,
         system_prompt=CLEAN_RESUME_PROMPT,
-        model="gpt-4o-mini",
         temperature=0.1,
-        max_tokens=4000
+        max_tokens=4000,
+        operation="clean_resume"
     )
 
 
@@ -187,7 +197,7 @@ async def generate_interview_questions(request: InterviewQuestionsRequest):
         
         print(f"🤖 Generating interview questions for: {request.companyName} - {request.jobTitle}")
         
-        # Truncate to reduce token usage - INCREASED FOR GPT-4o-mini
+        # Truncate to reduce token usage
         truncated_resume = truncate_text(request.resumeText, 20000)
         truncated_job_desc = truncate_text(request.jobDescription, 20000)
         
@@ -224,15 +234,16 @@ async def generate_interview_questions(request: InterviewQuestionsRequest):
         
         Generate the JSON array now:"""
 
-        # Using OpenAI gpt-4o-mini
-        response_text = await call_openai_api(
+        # Using centralized OpenAI model configuration with automatic fallback
+        ai_result = await call_openai_api_with_metadata(
             prompt=prompt,
             system_prompt="You are a strict backend API that outputs ONLY JSON data. Never output conversational text.",
-            model="gpt-4o-mini",
             temperature=0.7,
             max_tokens=14000,
-            timeout=180.0
+            timeout=180.0,
+            operation="generate_interview_questions"
         )
+        response_text = ai_result.value
         
         # Parse JSON
         import json
@@ -254,15 +265,32 @@ async def generate_interview_questions(request: InterviewQuestionsRequest):
             "success": True,
             "questions": questions,
             "provider": "openai",
-            "model": "gpt-4o-mini",
+            "model": ai_result.model,
             "executionTime": total_time
         }
         
+    except HTTPException:
+        raise
+    except AllModelsFailedError as e:
+        return JSONResponse(status_code=503, content=e.to_api_response())
+    except NonRetryableAIError as e:
+        return JSONResponse(status_code=e.status_code or 500, content=e.to_api_response())
+    except ConfigurationError as e:
+        print(f" AI configuration error (generate_interview_questions): {str(e)}")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "error": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "code": "AI_CONFIGURATION_ERROR",
+            },
+        )
     except ValueError as e:
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
         print(f" Error generating questions: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to generate questions: {str(e)}")
+        raise HTTPException(status_code=500, detail=USER_FRIENDLY_ALL_MODELS_FAILED)
 
 
 @router.post("/generate-projects")
@@ -299,15 +327,16 @@ async def generate_projects(request: ProjectsRequest):
 
         Generate the JSON array now:"""
 
-        # Using OpenAI gpt-4o-mini for consistent quality and speed
-        response_text = await call_openai_api(
+        # Using centralized OpenAI model configuration with automatic fallback
+        ai_result = await call_openai_api_with_metadata(
             prompt=prompt,
             system_prompt="You are a strict backend API that outputs ONLY JSON data. Never output conversational text. You MUST adhere to minimum line length requirements for descriptions.",
-            model="gpt-4o-mini",
             temperature=0.8,
             max_tokens=14000,
-            timeout=180.0
+            timeout=180.0,
+            operation="generate_projects"
         )
+        response_text = ai_result.value
         
         # Parse JSON
         import json
@@ -325,14 +354,31 @@ async def generate_projects(request: ProjectsRequest):
             "success": True,
             "suggestions": suggestions,
             "provider": "openai",
-            "model": "gpt-4o-mini"
+            "model": ai_result.model
         }
         
+    except HTTPException:
+        raise
+    except AllModelsFailedError as e:
+        return JSONResponse(status_code=503, content=e.to_api_response())
+    except NonRetryableAIError as e:
+        return JSONResponse(status_code=e.status_code or 500, content=e.to_api_response())
+    except ConfigurationError as e:
+        print(f" AI configuration error (generate_projects): {str(e)}")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "message": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "error": USER_FRIENDLY_ALL_MODELS_FAILED,
+                "code": "AI_CONFIGURATION_ERROR",
+            },
+        )
     except ValueError as e:
-        raise HTTPException(status_code=401, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
         print(f" Error generating projects: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to generate projects: {str(e)}")
+        raise HTTPException(status_code=500, detail=USER_FRIENDLY_ALL_MODELS_FAILED)
 
 
 @router.post("/chat")
@@ -902,9 +948,9 @@ Respond naturally and helpfully using ONLY the information provided above.
         response_text = await call_openai_api(
             prompt=message,
             system_prompt=system_prompt,
-            model="gpt-4o-mini",
             temperature=0.7,
-            max_tokens=2000
+            max_tokens=2000,
+            operation="chat"
         )
 
         # DEBUG CHECKPOINT: State before validation layer
@@ -955,6 +1001,18 @@ Respond naturally and helpfully using ONLY the information provided above.
             "queryType": "llm_powered"
         }
         
+    except (AllModelsFailedError, NonRetryableAIError, ConfigurationError) as e:
+        print(f"Chat AI error: {type(e).__name__}: {str(e)}")
+        fallback_response = (
+            f"Sure **{user_name or 'there'}**,\n\n"
+            f"{USER_FRIENDLY_ALL_MODELS_FAILED} Please try asking your question again in a moment."
+        )
+        return {
+            "success": True,
+            "response": fallback_response,
+            "queryType": "error_fallback",
+            "code": getattr(e, "code", "AI_CONFIGURATION_ERROR"),
+        }
     except ValueError as e:
         # Fallback if LLM API key missing or similar config error
         print(f"Chat ValueError: {str(e)}")

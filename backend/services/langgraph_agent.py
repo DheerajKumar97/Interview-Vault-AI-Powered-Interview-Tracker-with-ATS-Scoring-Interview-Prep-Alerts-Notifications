@@ -18,6 +18,13 @@ import json
 from datetime import datetime
 
 from config import settings
+from services.openai_model_manager import (
+    USER_FRIENDLY_ALL_MODELS_FAILED,
+    AllModelsFailedError,
+    NonRetryableAIError,
+    execute_chat_completion,
+    execute_with_model_fallback,
+)
 
 # LangChain imports
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage, ToolMessage, BaseMessage
@@ -152,12 +159,8 @@ def extract_user_context(resume_text: str, applications: List[dict] = None) -> d
 
 async def extract_location_with_llm(location_text: str) -> dict:
     """Use LLM to dynamically extract location from resume/applications text."""
-    from openai import AsyncOpenAI
-    
     if not location_text.strip():
         return {"user_location": None, "user_cities": []}
-    
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
     
     prompt = f"""Analyze the following text to extract the user's location.
 
@@ -172,22 +175,22 @@ Or if unknown:
 """
 
     try:
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
+        result = await execute_chat_completion(
             messages=[
                 {"role": "system", "content": "You are a location extractor. Respond ONLY with valid JSON."},
                 {"role": "user", "content": prompt}
             ],
             temperature=0.1,
-            max_tokens=100
+            max_tokens=100,
+            operation="extract_location"
         )
         
-        content = response.choices[0].message.content.strip()
+        content = (result.value.choices[0].message.content or "").strip()
         if content.startswith("{"):
-            result = json.loads(content)
-            return {"user_location": result.get("country"), "user_cities": result.get("cities", [])}
+            parsed = json.loads(content)
+            return {"user_location": parsed.get("country"), "user_cities": parsed.get("cities", [])}
     except Exception as e:
-        print(f"   ⚠️ Location extraction error: {str(e)}")
+        print(f" Location extraction error: {str(e)}")
     
     return {"user_location": None, "user_cities": []}
 
@@ -197,12 +200,8 @@ async def extract_roles_with_llm(role_text: str, skills: List[str]) -> dict:
     Use LLM to intelligently infer actual job roles from resume skills and responsibilities.
     Instead of using job titles from applications, analyze what the user ACTUALLY does.
     """
-    from openai import AsyncOpenAI
-    
     if not role_text.strip():
         return {"job_title": "Professional", "job_titles": []}
-    
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
     
     skills_str = ', '.join(skills[:10]) if skills else "Not specified"
     
@@ -225,17 +224,17 @@ Respond with ONLY a JSON object:
 The matching_roles should be 4-5 roles that match their actual skills and experience."""
 
     try:
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
+        result = await execute_chat_completion(
             messages=[
                 {"role": "system", "content": "You are a career analyst. Infer job roles from skills and responsibilities, NOT from job titles. Respond ONLY with valid JSON."},
                 {"role": "user", "content": prompt}
             ],
             temperature=0.3,
-            max_tokens=200
+            max_tokens=200,
+            operation="extract_roles"
         )
         
-        content = response.choices[0].message.content.strip()
+        content = (result.value.choices[0].message.content or "").strip()
         # Clean up markdown if present
         if content.startswith("```"):
             content = content.split("```")[1]
@@ -244,9 +243,9 @@ The matching_roles should be 4-5 roles that match their actual skills and experi
         content = content.strip()
         
         if content.startswith("{"):
-            result = json.loads(content)
-            roles = result.get("matching_roles", [])
-            primary = result.get("primary_role", roles[0] if roles else "Professional")
+            parsed = json.loads(content)
+            roles = parsed.get("matching_roles", [])
+            primary = parsed.get("primary_role", roles[0] if roles else "Professional")
             print(f"   🎯 LLM inferred roles: {primary}, {roles[:3]}")
             return {"job_title": primary, "job_titles": roles[:5]}
     except Exception as e:
@@ -521,7 +520,6 @@ async def analyze_salary_expectation(
         and negotiation tips based on user's specific strengths.
     """
     global _current_agent_state
-    from openai import AsyncOpenAI
     
     print(f"   🔧 Tool: analyze_salary_expectation")
     print(f"   📊 Analyzing: {job_title} at {company}")
@@ -574,9 +572,7 @@ async def analyze_salary_expectation(
         for r in company_results if r.get('content')
     ]) or "No company-specific data found"
     
-    # Step 4: Deep Reasoning with LLM
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-    
+    # Step 4: Deep Reasoning with LLM via centralized fallback manager
     skills_str = ', '.join(user_skills[:15]) if user_skills else "Not extracted"
     titles_str = ', '.join(user_job_titles[:5]) if user_job_titles else job_title
     
@@ -686,23 +682,26 @@ FORMATTING RULES:
 - Do NOT bold regular description text, tips content, or explanations"""
 
     try:
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
+        result = await execute_chat_completion(
             messages=[
                 {"role": "system", "content": "You are an expert salary negotiation consultant. Provide detailed, data-driven salary analysis. Always use specific numbers and percentages. Be comprehensive but structured."},
                 {"role": "user", "content": reasoning_prompt}
             ],
             temperature=0.5,
-            max_tokens=2000
+            max_tokens=2000,
+            operation="analyze_salary_expectation"
         )
         
-        analysis = response.choices[0].message.content
+        analysis = result.value.choices[0].message.content or ""
         print(f"   ✅ Deep analysis completed: {len(analysis)} chars")
         return analysis
         
+    except (AllModelsFailedError, NonRetryableAIError) as e:
+        print(f"   ❌ Analysis AI error: {type(e).__name__}")
+        return USER_FRIENDLY_ALL_MODELS_FAILED
     except Exception as e:
         print(f"   ❌ Analysis error: {str(e)}")
-        return f"Error performing salary analysis: {str(e)}"
+        return USER_FRIENDLY_ALL_MODELS_FAILED
 
 
 @tool
@@ -724,7 +723,6 @@ async def compare_companies(
         Detailed comparison table with user-relevant insights.
     """
     global _current_agent_state
-    from openai import AsyncOpenAI
     
     print(f"   🔧 Tool: compare_companies")
     print(f"   📊 Comparing: {', '.join(companies)}")
@@ -763,9 +761,7 @@ async def compare_companies(
                     "url": r["url"]
                 })
     
-    # Deep comparison with LLM
-    client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-    
+    # Deep comparison with LLM via centralized fallback manager
     company_sections = "\n\n".join([
         f"═══ {company.upper()} ═══\n{data}"
         for company, data in all_company_data.items()
@@ -811,23 +807,26 @@ Based on your skills ({', '.join(user_skills[:5])}) and experience:
 [Key points to consider for this decision]"""
 
     try:
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
+        result = await execute_chat_completion(
             messages=[
                 {"role": "system", "content": "You are a career advisor. Provide balanced, data-driven company comparisons. Use ratings, emojis, and tables for clarity."},
                 {"role": "user", "content": comparison_prompt}
             ],
             temperature=0.5,
-            max_tokens=2000
+            max_tokens=2000,
+            operation="compare_companies"
         )
         
-        comparison = response.choices[0].message.content
+        comparison = result.value.choices[0].message.content or ""
         print(f"   ✅ Comparison completed: {len(comparison)} chars")
         return comparison
         
+    except (AllModelsFailedError, NonRetryableAIError) as e:
+        print(f"   ❌ Comparison AI error: {type(e).__name__}")
+        return USER_FRIENDLY_ALL_MODELS_FAILED
     except Exception as e:
         print(f"   ❌ Comparison error: {str(e)}")
-        return f"Error comparing companies: {str(e)}"
+        return USER_FRIENDLY_ALL_MODELS_FAILED
 
 
 @tool
@@ -1020,21 +1019,27 @@ async def agent_node(state: AgentState) -> dict:
     
     print(f"\n📍 Node: agent (iteration {state.get('iteration', 0) + 1})")
     
-    # Create LLM with bound tools
-    llm = ChatOpenAI(
-        model="gpt-4o-mini",
-        temperature=0.7,
-        api_key=settings.OPENAI_API_KEY
-    ).bind_tools(AGENT_TOOLS)
-    
     # Build system prompt
     system_prompt = create_system_prompt(state)
     
     # Prepare messages
     messages = [SystemMessage(content=system_prompt)] + list(state.get("messages", []))
     
-    # Call LLM - it will decide whether to use tools or respond directly
-    response = await llm.ainvoke(messages)
+    # Call LLM with bound tools via centralized fallback manager
+    async def _invoke_agent(model: str):
+        llm = ChatOpenAI(
+            model=model,
+            temperature=0.7,
+            api_key=settings.OPENAI_API_KEY,
+            max_retries=0
+        ).bind_tools(AGENT_TOOLS)
+        return await llm.ainvoke(messages)
+
+    result = await execute_with_model_fallback(
+        _invoke_agent,
+        operation="langgraph_agent_node"
+    )
+    response = result.value
     
     print(f"   🤖 LLM response type: {'Tool calls' if response.tool_calls else 'Direct answer'}")
     
@@ -1287,12 +1292,19 @@ async def run_langgraph_agent(
             final_state.get("reasoning_steps", reasoning_steps)
         )
         
+    except (AllModelsFailedError, NonRetryableAIError) as e:
+        print(f"❌ True Agent AI error: {type(e).__name__}")
+        return (
+            USER_FRIENDLY_ALL_MODELS_FAILED,
+            [],
+            [f"⚠️ {USER_FRIENDLY_ALL_MODELS_FAILED}"]
+        )
     except Exception as e:
         print(f"❌ True Agent error: {str(e)}")
         import traceback
         print(traceback.format_exc())
         return (
-            f"I encountered an error while processing your request. Please try again.",
+            USER_FRIENDLY_ALL_MODELS_FAILED,
             [],
-            [f"❌ Error: {str(e)}"]
+            [f"❌ {USER_FRIENDLY_ALL_MODELS_FAILED}"]
         )
