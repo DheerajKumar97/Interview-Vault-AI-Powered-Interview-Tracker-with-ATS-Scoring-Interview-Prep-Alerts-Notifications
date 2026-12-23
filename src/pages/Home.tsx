@@ -55,9 +55,7 @@ const Home = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
-      <div className="absolute top-0 left-0 right-0 z-10 p-4">
-        <Header />
-      </div>
+      <Header transparent />
       {/* Hero Section */}
       <div
         className="relative overflow-hidden"
@@ -69,7 +67,7 @@ const Home = () => {
       >
         <div className="absolute inset-0 bg-gradient-to-br from-blue-600/90 via-purple-600/80 to-blue-800/90"></div>
 
-        <div className="relative container mx-auto px-4 pt-40 pb-24 lg:pt-56 lg:pb-32">
+        <div className="relative container mx-auto px-4 pt-28 pb-20 lg:pt-36 lg:pb-28">
           <div className="max-w-4xl mx-auto text-center text-white space-y-8">
 
             {!user && (

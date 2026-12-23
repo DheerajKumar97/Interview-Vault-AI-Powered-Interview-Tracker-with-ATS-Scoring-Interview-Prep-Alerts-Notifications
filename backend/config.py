@@ -93,6 +93,10 @@ class Settings:
     OPENAI_API_KEY: str = os.getenv('OPENAI_API_KEY') or os.getenv('OPEN_API_KEY', '')
     TAVILY_API_KEY: str = os.getenv('TAVILY_API_KEY', '')
 
+    # Google OAuth Configuration (backend-only; never expose secret to frontend)
+    GOOGLE_CLIENT_ID: str = os.getenv('GOOGLE_CLIENT_ID', '')
+    GOOGLE_CLIENT_SECRET_ID: str = os.getenv('GOOGLE_CLIENT_SECRET_ID') or os.getenv('GOOGLE_CLIENT_SECRET', '')
+
     OPEN_AI_MODEL_RAW: Optional[str] = os.getenv('OPEN_AI_MODEL')
     OPEN_AI_MODELS: list[str] = []
     OPEN_AI_MODEL_ERROR: Optional[str] = None
@@ -155,6 +159,8 @@ class Settings:
             'BREVO_API_KEY': bool(cls.BREVO_API_KEY),
             'OPENAI_API_KEY': bool(cls.OPENAI_API_KEY),
             'OPEN_AI_MODEL': models_valid,
+            'GOOGLE_CLIENT_ID': bool(cls.GOOGLE_CLIENT_ID),
+            'GOOGLE_CLIENT_SECRET_ID': bool(cls.GOOGLE_CLIENT_SECRET_ID),
         }
 
 

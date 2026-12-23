@@ -22,6 +22,10 @@ export const sendSignUpEmail = async (email: string, fullName: string) => {
     }
 
     const result = await response.json();
+    if (result?.skipped) {
+      console.log('ℹ️ Sign Up email skipped (Email alerts disabled in Account Settings)');
+      return { success: true, skipped: true };
+    }
     console.log('✅ Sign Up email sent successfully');
     return { success: true, messageId: result.messageId };
   } catch (error: any) {
@@ -66,6 +70,10 @@ export const sendSignInEmail = async (email: string, fullName: string = '') => {
     }
 
     const result = await response.json();
+    if (result?.skipped) {
+      console.log('ℹ️ Sign In email skipped (Email alerts disabled in Account Settings)');
+      return { success: true, skipped: true };
+    }
     console.log('✅ Sign In email sent successfully');
     return { success: true, messageId: result.messageId };
   } catch (error: any) {

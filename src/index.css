@@ -49,40 +49,41 @@
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217 91% 60%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
+    color-scheme: dark;
+    --background: 222 47% 7%;
+    --foreground: 213 31% 94%;
+    --card: 222 42% 11%;
+    --card-foreground: 213 31% 94%;
+    --popover: 222 44% 10%;
+    --popover-foreground: 213 31% 94%;
+    --primary: 217 91% 62%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 222 32% 17%;
+    --secondary-foreground: 213 31% 94%;
+    --muted: 222 32% 16%;
+    --muted-foreground: 215 20% 68%;
+    --accent: 222 32% 19%;
+    --accent-foreground: 213 31% 94%;
+    --destructive: 0 72% 51%;
     --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 217 91% 60%;
-    --chart-1: 217 91% 60%;
-    --chart-2: 142 71% 45%;
-    --chart-3: 38 92% 50%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
+    --border: 217 28% 20%;
+    --input: 217 28% 20%;
+    --ring: 217 91% 62%;
+    --chart-1: 217 91% 65%;
+    --chart-2: 142 71% 52%;
+    --chart-3: 38 92% 58%;
+    --chart-4: 275 75% 68%;
+    --chart-5: 340 82% 62%;
 
-    --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.3);
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
+    --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.42);
+    --sidebar-background: 222 47% 8%;
+    --sidebar-foreground: 213 31% 90%;
+    --sidebar-primary: 217 91% 62%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-accent: 222 32% 16%;
+    --sidebar-accent-foreground: 213 31% 94%;
+    --sidebar-border: 217 28% 18%;
+    --sidebar-ring: 217 91% 62%;
   }
 }
 
@@ -108,7 +109,37 @@
 
 @layer utilities {
   .glass-card {
-    @apply backdrop-blur-lg bg-white/90 dark:bg-gray-900/90 border border-white/30 shadow-xl;
+    @apply backdrop-blur-lg bg-white/90 border border-white/30 shadow-xl;
+  }
+
+  .dark .glass-card {
+    background: linear-gradient(145deg, rgba(19, 28, 49, 0.86), rgba(15, 23, 42, 0.9));
+    border-color: rgba(148, 163, 184, 0.16);
+    box-shadow: 0 10px 32px rgba(2, 6, 23, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  .app-header-glass {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.74) 0%, rgba(248, 250, 255, 0.60) 100%);
+    backdrop-filter: blur(16px) saturate(165%);
+    -webkit-backdrop-filter: blur(16px) saturate(165%);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 4px 20px rgba(37, 99, 235, 0.04);
+  }
+
+  .dark .app-header-glass {
+    background: linear-gradient(
+      135deg,
+      rgba(37, 58, 102, 0.44) 0%,
+      rgba(26, 39, 72, 0.38) 50%,
+      rgba(64, 38, 108, 0.40) 100%
+    );
+    backdrop-filter: blur(18px) saturate(175%);
+    -webkit-backdrop-filter: blur(18px) saturate(175%);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.11),
+      inset 0 -1px 0 rgba(129, 140, 248, 0.14),
+      0 8px 26px rgba(2, 6, 23, 0.26);
   }
 
   .shadow-card {
@@ -191,9 +222,553 @@
   will-change: transform, opacity;
 }
 
+@keyframes confetti-burst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(0.4) rotate(0deg);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--rot));
+  }
+}
+
+.animate-confetti-piece {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+  z-index: 100;
+  border-radius: 2px;
+  animation: confetti-burst var(--dur, 1.4s) cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-chatbot-vibrate,
-  .animate-chatbot-pulse-ring {
+  .animate-chatbot-pulse-ring,
+  .animate-confetti-piece {
     animation: none;
   }
+}
+
+/* ============================================================================
+   Smooth, Cohesive Dark Mode System across the entire application
+   Scoped strictly under html.dark so Light Mode stays 100% unchanged.
+   ============================================================================ */
+html.dark {
+  background-color: #0b1120;
+}
+
+body,
+#root,
+.glass-card,
+main,
+header,
+footer,
+nav,
+section,
+aside,
+table,
+thead,
+tbody,
+tr,
+th,
+td,
+input,
+textarea,
+select,
+button {
+  transition: background-color 220ms ease, border-color 220ms ease, color 180ms ease, box-shadow 220ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  #root,
+  .glass-card,
+  main,
+  header,
+  footer,
+  nav,
+  section,
+  aside,
+  table,
+  thead,
+  tbody,
+  tr,
+  th,
+  td,
+  input,
+  textarea,
+  select,
+  button {
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   1. Ambient page canvas (any full-screen light gradient page)
+   --------------------------------------------------------------------------- */
+.dark [class*="min-h-screen"][class*="bg-gradient-to"],
+.dark [class*="min-h-screen"][class~="bg-white"] {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 12% 0%, rgba(37, 99, 235, 0.18), transparent 60%),
+    radial-gradient(ellipse 70% 45% at 88% 8%, rgba(147, 51, 234, 0.16), transparent 62%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(56, 189, 248, 0.06), transparent 65%),
+    linear-gradient(180deg, #0a0f1d 0%, #0d1424 50%, #0a0f1d 100%) !important;
+  background-color: #0a0f1d !important;
+}
+
+/* Frosted white overlays layered on top of page backgrounds */
+.dark [class*="absolute"][class*="inset-0"][class~="bg-white/60"],
+.dark [class*="absolute"][class*="inset-0"][class~="bg-white/50"],
+.dark [class*="absolute"][class*="inset-0"][class~="bg-white/70"],
+.dark [class*="absolute"][class*="inset-0"][class~="bg-white/80"] {
+  background-color: rgba(10, 15, 29, 0.35) !important;
+}
+
+/* ---------------------------------------------------------------------------
+   2. Elevated surfaces: white / near-white cards, panels and buttons
+      (Translucent white/10 & white/20 hero glass buttons stay untouched)
+   --------------------------------------------------------------------------- */
+.dark [class~="bg-white"]:not([class*="min-h-screen"]):not(img),
+.dark [class~="bg-white/98"],
+.dark [class~="bg-white/95"],
+.dark [class~="bg-white/90"],
+.dark [class~="bg-white/85"],
+.dark [class~="bg-white/80"],
+.dark [class~="bg-white/70"],
+.dark [class~="bg-white/60"],
+.dark [class~="bg-white/50"] {
+  background-color: rgba(17, 25, 44, 0.94) !important;
+  border-color: rgba(148, 163, 184, 0.14);
+}
+
+/* Nested cards inside cards get a slightly lifted tone for depth */
+.dark [class~="bg-white"] [class~="bg-white"],
+.dark [class~="bg-white/50"] [class~="bg-white"],
+.dark [class~="bg-white/90"] [class~="bg-white"],
+.dark .glass-card [class~="bg-white"] {
+  background-color: rgba(24, 35, 60, 0.96) !important;
+  box-shadow: 0 6px 22px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.035) !important;
+}
+
+.dark [class~="bg-gray-50"],
+.dark [class*="bg-gray-50/"],
+.dark [class~="bg-slate-50"],
+.dark [class*="bg-slate-50/"] {
+  background-color: rgba(24, 34, 58, 0.85) !important;
+}
+
+.dark [class~="bg-gray-100"],
+.dark [class*="bg-gray-100/"],
+.dark [class~="bg-gray-200"],
+.dark [class~="bg-slate-100"],
+.dark [class*="bg-slate-100/"],
+.dark [class~="bg-slate-200"] {
+  background-color: rgba(30, 41, 66, 0.78) !important;
+}
+
+/* ---------------------------------------------------------------------------
+   3. Tinted soft surfaces (pills, banners, insight boxes) by color family
+   --------------------------------------------------------------------------- */
+.dark [class~="bg-blue-50"], .dark [class*="bg-blue-50/"],
+.dark [class~="bg-sky-50"], .dark [class*="bg-sky-50/"],
+.dark [class~="bg-indigo-50"], .dark [class*="bg-indigo-50/"],
+.dark [class~="bg-[#F8FAFF]"] {
+  background-color: rgba(37, 99, 235, 0.14) !important;
+}
+
+.dark [class~="bg-blue-100"], .dark [class*="bg-blue-100/"],
+.dark [class~="bg-indigo-100"], .dark [class*="bg-indigo-100/"] {
+  background-color: rgba(59, 130, 246, 0.22) !important;
+}
+
+.dark [class~="bg-blue-200"], .dark [class*="bg-blue-200/"] {
+  background-color: rgba(37, 99, 235, 0.28) !important;
+}
+
+.dark [class~="bg-[#DBEAFE]"], .dark [class*="bg-[#DBEAFE]/"] {
+  background-color: rgba(59, 130, 246, 0.24) !important;
+}
+
+.dark [class~="bg-[#15803D]"] {
+  background-color: #4ade80 !important;
+}
+
+.dark [class~="bg-[#001f3f]"] {
+  background-image: linear-gradient(135deg, #2563eb, #7c3aed) !important;
+  background-color: #2563eb !important;
+}
+
+.dark footer[class~="bg-blue-600"] {
+  background-image: linear-gradient(90deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%) !important;
+  background-color: #0f172a !important;
+  border-top: 1px solid rgba(96, 165, 250, 0.22);
+}
+
+.dark [class~="bg-purple-50"], .dark [class*="bg-purple-50/"],
+.dark [class~="bg-violet-50"], .dark [class*="bg-violet-50/"] {
+  background-color: rgba(147, 51, 234, 0.14) !important;
+}
+
+.dark [class~="bg-purple-100"], .dark [class*="bg-purple-100/"],
+.dark [class~="bg-purple-200"] {
+  background-color: rgba(168, 85, 247, 0.22) !important;
+}
+
+.dark [class~="bg-green-50"], .dark [class*="bg-green-50/"],
+.dark [class~="bg-green-100"], .dark [class*="bg-green-100/"],
+.dark [class~="bg-[#DCFCE7]"] {
+  background-color: rgba(34, 197, 94, 0.18) !important;
+}
+
+.dark [class~="bg-emerald-50"], .dark [class*="bg-emerald-50/"],
+.dark [class~="bg-emerald-100"], .dark [class*="bg-emerald-100/"],
+.dark [class~="bg-teal-100"], .dark [class~="bg-teal-200"] {
+  background-color: rgba(16, 185, 129, 0.2) !important;
+}
+
+.dark [class~="bg-cyan-50"], .dark [class~="bg-cyan-100"] {
+  background-color: rgba(6, 182, 212, 0.16) !important;
+}
+
+.dark [class~="bg-amber-50"], .dark [class*="bg-amber-50/"],
+.dark [class~="bg-amber-100"], .dark [class~="bg-yellow-50"],
+.dark [class~="bg-yellow-100"], .dark [class~="bg-orange-50"] {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+.dark [class~="bg-red-50"], .dark [class*="bg-red-50/"],
+.dark [class~="bg-red-100"], .dark [class~="bg-rose-50"],
+.dark [class~="bg-pink-50"] {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+
+/* Light gradient cards (KPI cards, AI insight boxes, banners) */
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-blue-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-sky-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-cyan-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-indigo-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-gray-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-slate-50"] {
+  background-image: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(17, 25, 44, 0.92) 60%, rgba(147, 51, 234, 0.12)) !important;
+}
+
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-purple-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-violet-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-pink-50"] {
+  background-image: linear-gradient(135deg, rgba(147, 51, 234, 0.2), rgba(17, 25, 44, 0.92) 65%) !important;
+}
+
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-green-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-emerald-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-teal-50"] {
+  background-image: linear-gradient(135deg, rgba(34, 197, 94, 0.18), rgba(17, 25, 44, 0.92) 65%) !important;
+}
+
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-amber-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-yellow-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-orange-50"] {
+  background-image: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(17, 25, 44, 0.92) 65%) !important;
+}
+
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-red-50"],
+.dark [class*="bg-gradient-to"]:not([class*="min-h-screen"])[class*="from-rose-50"] {
+  background-image: linear-gradient(135deg, rgba(239, 68, 68, 0.18), rgba(17, 25, 44, 0.92) 65%) !important;
+}
+
+/* ---------------------------------------------------------------------------
+   4. Tabs: elegant segmented control in dark
+   --------------------------------------------------------------------------- */
+.dark [role="tablist"] {
+  background-color: rgba(15, 23, 42, 0.75) !important;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.5);
+}
+
+.dark [role="tab"] {
+  color: #94a3b8;
+}
+
+.dark [role="tab"]:hover {
+  color: #e2e8f0;
+}
+
+.dark [role="tab"][data-state="active"] {
+  background-image: linear-gradient(135deg, rgba(37, 99, 235, 0.38), rgba(147, 51, 234, 0.38)) !important;
+  background-color: rgba(30, 41, 66, 0.9) !important;
+  color: #f8fafc !important;
+  box-shadow: 0 4px 16px rgba(79, 70, 229, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+/* ---------------------------------------------------------------------------
+   5. Hover states on dark surfaces
+   --------------------------------------------------------------------------- */
+.dark .hover\:bg-gray-50:hover,
+.dark .hover\:bg-gray-100:hover,
+.dark .hover\:bg-slate-50:hover,
+.dark .hover\:bg-slate-100:hover,
+.dark .hover\:bg-white:hover,
+.dark .hover\:bg-blue-50:hover,
+.dark .hover\:bg-purple-50:hover {
+  background-color: rgba(51, 65, 95, 0.55) !important;
+}
+
+/* ---------------------------------------------------------------------------
+   6. Typography: crisp, comfortable contrast hierarchy
+   --------------------------------------------------------------------------- */
+.dark body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.dark h1,
+.dark h2,
+.dark h3,
+.dark h4 {
+  letter-spacing: -0.005em;
+}
+
+/* Headings / primary text */
+.dark .text-gray-900,
+.dark .text-gray-800,
+.dark .text-slate-900,
+.dark .text-slate-800,
+.dark .text-black,
+.dark .text-\[\#172554\],
+.dark .text-\[\#001f3f\],
+.dark .text-\[\#0f172a\],
+.dark .text-blue-950,
+.dark .text-indigo-950 {
+  color: #f1f5f9 !important;
+}
+
+/* Body copy */
+.dark .text-gray-700,
+.dark .text-slate-700 {
+  color: #d5dde8 !important;
+}
+
+.dark .text-gray-600,
+.dark .text-slate-600 {
+  color: #b6c2d2 !important;
+}
+
+/* Secondary / muted copy */
+.dark .text-gray-500,
+.dark .text-slate-500,
+.dark .text-\[\#64748B\] {
+  color: #94a3b8 !important;
+}
+
+.dark .text-gray-400,
+.dark .text-slate-400 {
+  color: #7c8aa0 !important;
+}
+
+/* Brand accent texts brightened for dark readability */
+.dark .text-blue-900,
+.dark .text-blue-800,
+.dark .text-blue-700 {
+  color: #93c5fd !important;
+}
+
+.dark .text-blue-600,
+.dark .text-\[\#2563EB\] {
+  color: #60a5fa !important;
+}
+
+.dark .text-indigo-900,
+.dark .text-indigo-800,
+.dark .text-indigo-700,
+.dark .text-indigo-600 {
+  color: #a5b4fc !important;
+}
+
+.dark .text-purple-900,
+.dark .text-purple-800,
+.dark .text-purple-700 {
+  color: #d8b4fe !important;
+}
+
+.dark .text-purple-600 {
+  color: #c084fc !important;
+}
+
+.dark .text-green-900,
+.dark .text-green-800,
+.dark .text-green-700,
+.dark .text-\[\#15803D\] {
+  color: #86efac !important;
+}
+
+.dark .text-emerald-900,
+.dark .text-emerald-800,
+.dark .text-emerald-700,
+.dark .text-teal-900,
+.dark .text-teal-800,
+.dark .text-teal-700 {
+  color: #6ee7b7 !important;
+}
+
+.dark .text-teal-600 {
+  color: #2dd4bf !important;
+}
+
+.dark .text-cyan-900,
+.dark .text-cyan-800,
+.dark .text-cyan-700,
+.dark .text-cyan-600 {
+  color: #67e8f9 !important;
+}
+
+.dark .text-green-600,
+.dark .text-emerald-600 {
+  color: #4ade80 !important;
+}
+
+.dark .text-amber-900,
+.dark .text-amber-800,
+.dark .text-amber-700,
+.dark .text-yellow-800,
+.dark .text-yellow-700 {
+  color: #fcd34d !important;
+}
+
+.dark .text-orange-900,
+.dark .text-orange-800,
+.dark .text-orange-700,
+.dark .text-orange-600,
+.dark .text-amber-600 {
+  color: #fdba74 !important;
+}
+
+.dark .text-yellow-600 {
+  color: #facc15 !important;
+}
+
+.dark .text-red-900,
+.dark .text-red-800,
+.dark .text-red-700 {
+  color: #fca5a5 !important;
+}
+
+.dark .text-red-600 {
+  color: #f87171 !important;
+}
+
+/* Keep white text on colored buttons / gradients white */
+.dark .text-white {
+  color: #ffffff !important;
+}
+
+/* ---------------------------------------------------------------------------
+   7. Borders & dividers
+   --------------------------------------------------------------------------- */
+.dark [class~="border-gray-100"],
+.dark [class~="border-gray-200"],
+.dark [class*="border-gray-200/"],
+.dark [class~="border-gray-300"],
+.dark [class~="border-gray-400"],
+.dark [class~="border-slate-100"],
+.dark [class~="border-slate-200"],
+.dark [class~="border-slate-300"],
+.dark [class~="border-white/30"],
+.dark [class~="border-white/20"] {
+  border-color: rgba(148, 163, 184, 0.16) !important;
+}
+
+.dark [class~="border-blue-100"],
+.dark [class~="border-blue-200"],
+.dark [class~="border-blue-300"],
+.dark [class~="border-blue-400"],
+.dark [class~="border-cyan-300"],
+.dark [class~="border-[#DBEAFE]"] {
+  border-color: rgba(96, 165, 250, 0.36) !important;
+}
+
+.dark [class~="border-purple-100"],
+.dark [class~="border-purple-200"],
+.dark [class~="border-purple-300"] {
+  border-color: rgba(192, 132, 252, 0.3) !important;
+}
+
+.dark [class~="border-green-200"],
+.dark [class*="border-green-200/"],
+.dark [class~="border-green-300"],
+.dark [class~="border-emerald-200"],
+.dark [class~="border-emerald-300"],
+.dark [class~="border-teal-300"] {
+  border-color: rgba(52, 211, 153, 0.35) !important;
+}
+
+.dark [class~="border-amber-200"],
+.dark [class~="border-amber-300"],
+.dark [class~="border-yellow-200"],
+.dark [class~="border-orange-100"],
+.dark [class~="border-orange-200"],
+.dark [class~="border-orange-300"] {
+  border-color: rgba(251, 191, 36, 0.3) !important;
+}
+
+.dark [class~="border-red-200"],
+.dark [class*="border-red-200/"],
+.dark [class~="border-red-300"] {
+  border-color: rgba(248, 113, 113, 0.3) !important;
+}
+
+.dark hr {
+  border-color: rgba(148, 163, 184, 0.16) !important;
+}
+
+
+/* Native form inputs and textareas */
+.dark input:not([type="checkbox"]):not([type="radio"]),
+.dark textarea,
+.dark select {
+  background-color: rgba(15, 23, 42, 0.9);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #f1f5f9;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #64748b;
+}
+
+/* Recharts dark readability */
+.dark .recharts-cartesian-axis-tick-value,
+.dark .recharts-legend-item-text,
+.dark .recharts-text {
+  fill: #cbd5e1 !important;
+  color: #cbd5e1 !important;
+}
+
+.dark .recharts-cartesian-grid line {
+  stroke: rgba(148, 163, 184, 0.16) !important;
+}
+
+/* Subtle dark scrollbars */
+.dark ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.dark ::-webkit-scrollbar-track {
+  background: #0b1120;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+  border-radius: 9999px;
+  border: 2px solid #0b1120;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.65);
 }

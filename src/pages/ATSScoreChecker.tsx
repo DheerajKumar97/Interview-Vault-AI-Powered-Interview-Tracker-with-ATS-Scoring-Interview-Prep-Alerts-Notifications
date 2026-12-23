@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Upload, Calculator, FileText, ArrowLeft, ArrowUpDown } from "lucide-react";
 import Header from "@/components/Header";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useProfileMenu } from "@/contexts/ProfileMenuContext";
 import { toast } from "sonner";
 import { FuzzyLogicMatcher } from "@/utils/fuzzyMatcher";
 import { CircularScore } from "@/components/CircularScore";
@@ -28,6 +29,7 @@ interface Application {
 const ATSScoreChecker = () => {
     const navigate = useNavigate();
     const { t } = useLanguage();
+    const { addNotification } = useProfileMenu();
     const [applications, setApplications] = useState<Application[]>([]);
     const [loading, setLoading] = useState(true);
     const [calculating, setCalculating] = useState(false);
@@ -214,6 +216,10 @@ const ATSScoreChecker = () => {
 
             setResumeText(fullText.trim());
             setResumeLoadedAt(new Date());
+            addNotification(
+                "Resume Uploaded",
+                `Your resume "${file.name}" was uploaded successfully.`
+            );
             toast.success(t("Resume uploaded successfully!"));
             e.target.value = '';
         } catch (error: any) {
@@ -330,11 +336,9 @@ const ATSScoreChecker = () => {
     return (
         <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
             <LoadingOverlay isLoading={calculating} message="Calculating ATS Scores..." />
-            <div className="p-4">
-                <Header />
-            </div>
+            <Header />
 
-            <div className="relative container mx-auto px-4 pb-8 pt-4">
+            <div className="relative container mx-auto px-4 py-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
                     <div className="flex items-center gap-2 flex-wrap">
                         <Input

@@ -1,8 +1,121 @@
 """
-Email Service - Send emails via Brevo API
+Email Service - Send emails via Gmail SMTP (primary) with automatic Brevo API fallback
 """
+import asyncio
+import os
+import smtplib
+import ssl
+import time
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
+
 import httpx
 from config import settings
+
+SMTP_HOST = "smtp.gmail.com"
+SMTP_PORT = 465
+SMTP_TIMEOUT_SECONDS = 8.0
+SMTP_CIRCUIT_BREAKER_SECONDS = 600
+
+# Skip repeated SMTP timeout waits when outbound SMTP ports are blocked (e.g., Render free tier).
+_smtp_unreachable_until: float = 0.0
+
+
+def _reset_smtp_circuit_breaker() -> None:
+    """Reset the SMTP unreachable circuit breaker (used by unit tests)."""
+    global _smtp_unreachable_until
+    _smtp_unreachable_until = 0.0
+
+
+def _get_smtp_credentials() -> tuple[str, str]:
+    """Read Gmail SMTP credentials from env/settings, stripping spaces from App Passwords."""
+    smtp_user = (
+        os.getenv("SMTP_USER") if os.getenv("SMTP_USER") is not None else settings.SMTP_USER
+    ) or ""
+    raw_pass = (
+        os.getenv("SMTP_PASS") if os.getenv("SMTP_PASS") is not None else settings.SMTP_PASS
+    ) or ""
+    return smtp_user.strip(), "".join(raw_pass.split())
+
+
+def _send_gmail_smtp_sync(
+    smtp_user: str,
+    smtp_pass: str,
+    to_email: str,
+    to_name: str,
+    subject: str,
+    html_content: str,
+    sender_name: str,
+) -> str:
+    """Send an HTML email synchronously over Gmail SMTP SSL (port 465)."""
+    message_id = make_msgid(domain="gmail.com")
+    msg = EmailMessage()
+    msg["From"] = formataddr((sender_name, smtp_user))
+    msg["To"] = formataddr((to_name, to_email)) if to_name else to_email
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = message_id
+    msg.set_content("Please view this email in an HTML-compatible email client.")
+    msg.add_alternative(html_content, subtype="html")
+
+    context = ssl.create_default_context()
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS, context=context) as server:
+        server.login(smtp_user, smtp_pass)
+        server.send_message(msg)
+
+    return message_id
+
+
+async def _send_via_brevo_api(
+    to_email: str,
+    to_name: str,
+    subject: str,
+    html_content: str,
+    sender_name: str,
+    sender_email: str,
+    brevo_api_key: str,
+) -> dict:
+    """Send email via Brevo HTTP API as a fallback transport."""
+    email_data = {
+        "sender": {
+            "name": sender_name,
+            "email": sender_email,
+        },
+        "to": [
+            {
+                "email": to_email,
+                "name": to_name,
+            }
+        ],
+        "replyTo": {
+            "name": sender_name,
+            "email": sender_email,
+        },
+        "subject": subject,
+        "htmlContent": html_content,
+    }
+
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            "https://api.brevo.com/v3/smtp/email",
+            json=email_data,
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_api_key,
+                "content-type": "application/json",
+            },
+            timeout=15.0,
+        )
+
+        response.raise_for_status()
+        data = response.json()
+
+        return {
+            "success": True,
+            "messageId": data.get("messageId"),
+            "provider": "brevo",
+            "message": "Email sent successfully",
+        }
 
 
 async def send_email_via_brevo(
@@ -11,62 +124,74 @@ async def send_email_via_brevo(
     subject: str,
     html_content: str,
     sender_name: str = "Interview Vault",
-    sender_email: str = None
+    sender_email: str = None,
 ) -> dict:
     """
-    Send email using Brevo (Sendinblue) API
-    
-    Args:
-        to_email: Recipient email address
-        to_name: Recipient name
-        subject: Email subject
-        html_content: HTML email body
-        sender_name: Sender display name
-        sender_email: Sender email address (defaults to SMTP_USER)
-    
-    Returns:
-        dict with success status and messageId
+    Send email using Gmail SMTP (primary, full DMARC/DKIM alignment for @gmail.com)
+    with automatic fallback to Brevo HTTP API if SMTP is unavailable or blocked.
+
+    Preserves the historical function name and return shape for all existing callers.
     """
-    if not settings.BREVO_API_KEY:
-        raise ValueError("BREVO_API_KEY is required for sending emails")
-    
-    sender_email = sender_email or settings.SMTP_USER
-    
-    email_data = {
-        "sender": {
-            "name": sender_name,
-            "email": sender_email
-        },
-        "to": [
-            {
-                "email": to_email,
-                "name": to_name
+    global _smtp_unreachable_until
+
+    smtp_user, smtp_pass = _get_smtp_credentials()
+    brevo_api_key = (
+        os.getenv("BREVO_API_KEY") if os.getenv("BREVO_API_KEY") is not None else settings.BREVO_API_KEY
+    ) or ""
+    brevo_api_key = brevo_api_key.strip()
+    effective_sender = (sender_email or smtp_user or "noreply@interviewvault.ai").strip()
+
+    # Attempt 1: Gmail SMTP (native DKIM/SPF/DMARC pass for @gmail.com)
+    if smtp_user and smtp_pass and time.monotonic() >= _smtp_unreachable_until:
+        try:
+            message_id = await asyncio.to_thread(
+                _send_gmail_smtp_sync,
+                smtp_user,
+                smtp_pass,
+                to_email,
+                to_name,
+                subject,
+                html_content,
+                sender_name,
+            )
+            return {
+                "success": True,
+                "messageId": message_id,
+                "provider": "gmail_smtp",
+                "message": "Email sent successfully",
             }
-        ],
-        "subject": subject,
-        "htmlContent": html_content
-    }
-    
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            "https://api.brevo.com/v3/smtp/email",
-            json=email_data,
-            headers={
-                "accept": "application/json",
-                "api-key": settings.BREVO_API_KEY,
-                "content-type": "application/json"
-            },
-            timeout=15.0
+        except Exception as smtp_exc:
+            if isinstance(smtp_exc, (TimeoutError, ConnectionError, OSError)) and not isinstance(
+                smtp_exc, smtplib.SMTPException
+            ):
+                _smtp_unreachable_until = time.monotonic() + SMTP_CIRCUIT_BREAKER_SECONDS
+            print(
+                f"[Email] Gmail SMTP failed ({type(smtp_exc).__name__}); falling back to Brevo API.",
+                flush=True,
+            )
+            if not brevo_api_key:
+                raise RuntimeError(
+                    f"Gmail SMTP failed ({type(smtp_exc).__name__}) and BREVO_API_KEY is not configured."
+                ) from smtp_exc
+
+    # Attempt 2: Brevo HTTP API fallback
+    if not brevo_api_key:
+        raise ValueError(
+            "Neither Gmail SMTP (SMTP_USER/SMTP_PASS) nor BREVO_API_KEY is configured for sending emails"
         )
-        
-        response.raise_for_status()
-        data = response.json()
-        
-        return {
-            "success": True,
-            "messageId": data.get("messageId"),
-            "message": "Email sent successfully"
-        }
+
+    return await _send_via_brevo_api(
+        to_email=to_email,
+        to_name=to_name,
+        subject=subject,
+        html_content=html_content,
+        sender_name=sender_name,
+        sender_email=effective_sender,
+        brevo_api_key=brevo_api_key,
+    )
+
+
+send_email = send_email_via_brevo
 
 
 def get_signin_email_html(

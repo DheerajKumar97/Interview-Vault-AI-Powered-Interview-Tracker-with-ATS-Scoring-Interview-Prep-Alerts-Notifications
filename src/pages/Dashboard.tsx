@@ -41,7 +41,6 @@ import {
   UserCheck,
   Users,
   XCircle,
-  ArrowLeft,
 } from "lucide-react";
 import {
   Dialog,
@@ -810,7 +809,12 @@ const Dashboard = () => {
         throw new Error("Failed to send email");
       }
 
-      toast.success("Test email sent! Check your inbox.");
+      const result = await response.json();
+      if (result?.skipped) {
+        toast.info("Email alerts are turned off in Account Settings. Turn them on to receive emails.");
+      } else {
+        toast.success("Test email sent! Check your inbox.");
+      }
     } catch (error: any) {
       console.error("Error sending digest email:", error);
       toast.error("Failed to send email. Please try again.");
@@ -953,22 +957,9 @@ const Dashboard = () => {
     <div className="min-h-screen flex flex-col bg-gradient-to-br from-slate-50 via-white to-blue-50/70 relative overflow-x-hidden">
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_20%_15%,rgba(59,130,246,0.07),transparent_45%),radial-gradient(circle_at_85%_85%,rgba(147,51,234,0.07),transparent_45%)]" />
       <div className="relative flex-1 flex flex-col min-h-0" id="dashboard-content">
-        <div className="container mx-auto px-3 sm:px-4 py-2 max-w-[1680px] flex-1 flex flex-col min-h-0 gap-2">
-          {/* Row 1: Full-Size Header Bar (negative vertical margin trims only empty transparent logo padding) */}
-          <div className="flex items-center justify-between gap-2 shrink-0 -mt-2 -mb-3 sm:-mt-5 sm:-mb-6 md:-mt-6 md:-mb-7">
-            <Header />
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => navigate("/")}
-              className="h-9 w-9 rounded-lg bg-white/90 border-gray-200 hover:bg-white shadow-sm flex-shrink-0 self-center"
-              aria-label="Back to Home"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </div>
-
-          {/* Row 2: Primary Actions Row */}
+        <Header />
+        <div className="container mx-auto px-3 sm:px-4 py-2.5 max-w-[1680px] flex-1 flex flex-col min-h-0 gap-2">
+          {/* Primary Actions Row */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               onClick={() => navigate("/applications")}

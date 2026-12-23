@@ -18,8 +18,42 @@ from services.email_service import (
     get_signup_email_html,
     get_otp_email_html,
 )
+from services.supabase_service import get_admin_client
+from routers.auth import _find_supabase_user_by_email
 
 router = APIRouter()
+
+
+def _is_email_alerts_enabled(email: str, user_id: Optional[str] = None) -> bool:
+    """
+    Check Account Settings -> Email alerts preference stored in Supabase Auth user_metadata.
+    Defaults to True for all users when unset or if the admin lookup encounters an error.
+    """
+    try:
+        supabase = get_admin_client()
+        user = None
+
+        if user_id:
+            try:
+                user_res = supabase.auth.admin.get_user_by_id(user_id)
+                user = getattr(user_res, "user", user_res)
+            except Exception:
+                user = None
+
+        if user is None and email:
+            user = _find_supabase_user_by_email(supabase, email)
+
+        if user is None:
+            return True
+
+        meta = getattr(user, "user_metadata", None)
+        if isinstance(meta, dict) and meta.get("email_alerts_enabled") is False:
+            return False
+
+        return True
+    except Exception as exc:
+        print(f"[Email] Preference lookup failed ({type(exc).__name__}); defaulting to enabled.", flush=True)
+        return True
 
 
 # Request models
@@ -63,6 +97,15 @@ def sign_otp(email: str, otp: str, expires_at: int) -> str:
 async def send_signin_email(request: SignInEmailRequest):
     """Send sign-in notification email"""
     try:
+        if not _is_email_alerts_enabled(request.email):
+            print("[Email] Sign-in email skipped (disabled in Account Settings)", flush=True)
+            return {
+                "success": True,
+                "skipped": True,
+                "reason": "email_alerts_disabled",
+                "message": "Email alerts are disabled in Account Settings.",
+            }
+
         print(f" Sending Sign In email to: {request.email}")
         
         html_content = get_signin_email_html(
@@ -80,7 +123,7 @@ async def send_signin_email(request: SignInEmailRequest):
             html_content=html_content
         )
         
-        print(f" Sign In email sent via Brevo: {result.get('messageId')}")
+        print(f" Sign In email sent via {result.get('provider', 'brevo')}: {result.get('messageId')}")
         return result
         
     except Exception as e:
@@ -92,6 +135,15 @@ async def send_signin_email(request: SignInEmailRequest):
 async def send_signup_email(request: SignUpEmailRequest):
     """Send welcome email after signup"""
     try:
+        if not _is_email_alerts_enabled(request.email):
+            print("[Email] Sign-up email skipped (disabled in Account Settings)", flush=True)
+            return {
+                "success": True,
+                "skipped": True,
+                "reason": "email_alerts_disabled",
+                "message": "Email alerts are disabled in Account Settings.",
+            }
+
         print(f" Sending Sign Up email to: {request.email}")
         
         html_content = get_signup_email_html(
@@ -106,7 +158,7 @@ async def send_signup_email(request: SignUpEmailRequest):
             html_content=html_content
         )
         
-        print(f" Sign Up email sent via Brevo: {result.get('messageId')}")
+        print(f" Sign Up email sent via {result.get('provider', 'brevo')}: {result.get('messageId')}")
         return result
         
     except Exception as e:
@@ -118,6 +170,13 @@ async def send_signup_email(request: SignUpEmailRequest):
 async def send_otp_email(request: OTPEmailRequest):
     """Send OTP email for password reset"""
     try:
+        if not _is_email_alerts_enabled(request.email):
+            print("[Email] OTP email blocked (disabled in Account Settings)", flush=True)
+            raise HTTPException(
+                status_code=403,
+                detail="Email alerts are turned off in Account Settings for this account. Enable Email alerts to receive OTP emails.",
+            )
+
         print(f" Sending OTP to: {request.email}")
         
         # Generate 6-digit OTP
@@ -146,6 +205,8 @@ async def send_otp_email(request: OTPEmailRequest):
             }
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         print(f" Error sending OTP email: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to send OTP email: {str(e)}")
@@ -155,6 +216,15 @@ async def send_otp_email(request: OTPEmailRequest):
 async def send_digest_email(request: DigestEmailRequest):
     """Send email digest with dashboard stats"""
     try:
+        if not _is_email_alerts_enabled(request.email, user_id=request.userId):
+            print("[Email] Digest email skipped (disabled in Account Settings)", flush=True)
+            return {
+                "success": True,
+                "skipped": True,
+                "reason": "email_alerts_disabled",
+                "message": "Email alerts are disabled in Account Settings.",
+            }
+
         print(f" Sending Email Digest to: {request.email}")
         print(f"📋 Frequency: {request.frequency}")
         
@@ -183,7 +253,7 @@ async def send_digest_email(request: DigestEmailRequest):
             html_content=html_content
         )
         
-        print(f" Email Digest sent via Brevo: {result.get('messageId')}")
+        print(f" Email Digest sent via {result.get('provider', 'brevo')}: {result.get('messageId')}")
         return result
         
     except Exception as e:

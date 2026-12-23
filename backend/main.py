@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from config import settings
 
 # Import routers
-from routers import email, auth, ai, utils, analytics
+from routers import email, auth, ai, utils, analytics, billing
 
 _resources_initialized: bool = False
 
@@ -112,6 +112,7 @@ app.include_router(auth.router, prefix="/api", tags=["Auth"])
 app.include_router(ai.router, prefix="/api", tags=["AI"])
 app.include_router(utils.router, prefix="/api", tags=["Utils"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])
+app.include_router(billing.router, prefix="/api", tags=["Billing"])
 
 
 # Health check endpoint

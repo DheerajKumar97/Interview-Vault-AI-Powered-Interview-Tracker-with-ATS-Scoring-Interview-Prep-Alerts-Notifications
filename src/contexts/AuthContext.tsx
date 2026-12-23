@@ -4,12 +4,14 @@ import { supabase, supabaseAdmin } from '@/integrations/supabase/client';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { sendSignUpEmail, sendSignInEmail } from '@/utils/emailService';
+import { getApiEndpoint } from '@/config/api';
 
 interface AuthContextType {
   user: User | null;
   session: Session | null;
   loading: boolean;
   signIn: (email: string, password: string, provider?: 'google' | 'azure') => Promise<{ error: any }>;
+  signInWithGoogle: () => Promise<{ error: any }>;
   signUp: (email: string, password: string, fullName: string) => Promise<{ error: any }>;
   signOut: () => Promise<void>;
 }
@@ -53,8 +55,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => subscription?.unsubscribe();
   }, []);
 
+  const signInWithGoogle = async (): Promise<{ error: any }> => {
+    try {
+      const redirectUri = `${window.location.origin}/auth/google/callback`;
+      const response = await fetch(
+        `${getApiEndpoint('auth/google/url')}?redirect_uri=${encodeURIComponent(redirectUri)}`
+      );
+
+      let data: any = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+
+      if (!response.ok || !data?.url) {
+        return {
+          error: {
+            message: data?.detail || 'Failed to start Google sign-in.',
+          },
+        };
+      }
+
+      window.location.href = data.url;
+      return { error: null };
+    } catch (error: any) {
+      return {
+        error: {
+          message: error?.message || 'Unable to connect to authentication server.',
+        },
+      };
+    }
+  };
+
   const signIn = async (email: string, password: string, provider?: 'google' | 'azure') => {
-    // Handle OAuth sign-in
+    // Handle Google OAuth via backend .env credentials
+    if (provider === 'google') {
+      return signInWithGoogle();
+    }
+
+    // Handle other OAuth providers
     if (provider) {
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: provider,
@@ -80,11 +120,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!error && data.user) {
       toast.success('Welcome back!');
 
-      // Send login alert email (non-blocking)
-      try {
-        await sendSignInEmail(email, data.user.user_metadata?.full_name);
-      } catch (emailError) {
-        console.warn('⚠️ Email notification failed, but login succeeded:', emailError);
+      // Send login alert email (non-blocking; respects Account Settings -> Email alerts)
+      if (data.user.user_metadata?.email_alerts_enabled !== false) {
+        try {
+          await sendSignInEmail(email, data.user.user_metadata?.full_name);
+        } catch (emailError) {
+          console.warn('⚠️ Email notification failed, but login succeeded:', emailError);
+        }
       }
 
       navigate('/applications');
@@ -193,6 +235,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         session,
         loading,
         signIn,
+        signInWithGoogle,
         signUp,
         signOut,
       }}

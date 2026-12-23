@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { useProfileMenu } from "@/contexts/ProfileMenuContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -79,6 +80,7 @@ const commonAliases: Record<string, string[]> = {
 
 const ApplicationForm = () => {
   const navigate = useNavigate();
+  const { addNotification } = useProfileMenu();
   const [loading, setLoading] = useState(false);
   const [companies, setCompanies] = useState<{ id: string; name: string; company_website?: string; industry?: string; location?: string; company_size?: string }[]>([]);
   const [newCompany, setNewCompany] = useState(false);
@@ -301,6 +303,10 @@ const ApplicationForm = () => {
 
       if (eventError) throw eventError;
 
+      addNotification(
+        "Application Added",
+        `Added ${formData.companyName} — ${formData.jobTitle} (${formData.status}).`
+      );
       toast.success("Application added successfully!");
       navigate(`/applications/${appData.id}`);
     } catch (error: any) {
@@ -313,10 +319,8 @@ const ApplicationForm = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
-      <div className="w-full py-4">
-        <Header />
-      </div>
-      <div className="container mx-auto px-4 pb-8 max-w-2xl">
+      <Header />
+      <div className="container mx-auto px-4 py-6 max-w-2xl">
         <div className="flex items-center justify-start mb-6">
           <Button variant="outline" size="icon" onClick={() => navigate("/applications")} className="glass-card">
             <ArrowLeft className="h-4 w-4" />

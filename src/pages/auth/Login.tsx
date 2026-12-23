@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { Eye, EyeOff, Loader2, CheckCircle2, XCircle, Clock } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { validateEmailComplete } from '@/utils/emailValidation';
+import GoogleSignInButton from '@/components/GoogleSignInButton';
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -100,7 +101,18 @@ const Login = () => {
             <CardTitle>{t("Sign In")}</CardTitle>
             <CardDescription>{t("Enter your credentials to access your account")}</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-4">
+            <GoogleSignInButton disabled={loading} label={t("Continue with Google")} />
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t border-border" />
+              </div>
+              <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-card px-2 text-muted-foreground">
+                  {t("or continue with email")}
+                </span>
+              </div>
+            </div>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="email">{t("Email")}</Label>

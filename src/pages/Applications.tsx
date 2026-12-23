@@ -10,6 +10,7 @@ import * as XLSX from "xlsx";
 import Header from "@/components/Header";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useProfileMenu } from "@/contexts/ProfileMenuContext";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { toast } from "sonner";
 import { findMatchingCompany } from "@/utils/companyMatching";
@@ -39,6 +40,7 @@ const Applications = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useLanguage();
+  const { addNotification } = useProfileMenu();
   const [applications, setApplications] = useState<Application[]>([]);
   const [companies, setCompanies] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -127,6 +129,16 @@ const Applications = () => {
     if (!deleteId) return;
 
     try {
+      // Delete dependent status_history records first to avoid FK constraint (23503)
+      const { error: historyError } = await supabase
+        .from("status_history")
+        .delete()
+        .eq("application_id", deleteId);
+
+      if (historyError) {
+        console.warn("Warning clearing status_history before delete:", historyError);
+      }
+
       const { error } = await supabase
         .from("applications")
         .delete()
@@ -134,10 +146,17 @@ const Applications = () => {
 
       if (error) throw error;
 
+      const deletedApp = applications.find((app) => app.id === deleteId);
       setApplications(applications.filter((app) => app.id !== deleteId));
+      addNotification(
+        "Application Deleted",
+        deletedApp
+          ? `Deleted ${deletedApp.companies?.name || "application"} — ${deletedApp.job_title}.`
+          : "An application was deleted."
+      );
       toast.success(t("Application deleted successfully"));
     } catch (error: any) {
-      toast.error(t("Failed to delete application"));
+      toast.error(error?.message || t("Failed to delete application"));
       console.error(error);
     } finally {
       setDeleteId(null);
@@ -155,9 +174,16 @@ const Applications = () => {
 
       if (error) throw error;
 
+      const updatedApp = applications.find((app) => app.id === editStatusId);
       setApplications(applications.map((app) =>
         app.id === editStatusId ? { ...app, current_status: newStatus } : app
       ));
+      addNotification(
+        "Application Status Updated",
+        updatedApp
+          ? `${updatedApp.companies?.name || "Application"} status changed from "${updatedApp.current_status}" to "${newStatus}".`
+          : `Application status changed to "${newStatus}".`
+      );
       toast.success(t("Status updated successfully"));
       setEditStatusId(null);
     } catch (error: any) {
@@ -444,14 +470,34 @@ const Applications = () => {
     }
 
     try {
-      const { error } = await supabase.from("applications").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+      const appIds = applications.map((app) => app.id).filter(Boolean);
+      if (appIds.length === 0) return;
+
+      // Delete dependent status_history records first to avoid FK constraint (23503)
+      const { error: historyError } = await supabase
+        .from("status_history")
+        .delete()
+        .in("application_id", appIds);
+
+      if (historyError) {
+        console.warn("Warning clearing status_history before clear all:", historyError);
+      }
+
+      const { error } = await supabase
+        .from("applications")
+        .delete()
+        .in("id", appIds);
 
       if (error) throw error;
 
+      addNotification(
+        "All Applications Cleared",
+        `Removed ${appIds.length} application${appIds.length === 1 ? "" : "s"} from your tracker.`
+      );
       toast.success(t("All applications cleared successfully!"));
       fetchApplications();
     } catch (error: any) {
-      toast.error(t("Failed to clear applications"));
+      toast.error(error?.message || t("Failed to clear applications"));
       console.error(error);
     }
   };
@@ -476,14 +522,12 @@ const Applications = () => {
 
   return (
     <div
-      className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50"
+      className="relative min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50"
     >
-      <div className="absolute inset-0 bg-white/60 backdrop-blur-2xl"></div>
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(59,130,246,0.08),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(168,85,247,0.08),transparent_50%)]"></div>
-      <div className="relative container mx-auto px-4 pb-8 pt-4">
-        <div className="mb-6">
-          <Header />
-        </div>
+      <div className="pointer-events-none absolute inset-0 bg-white/60 backdrop-blur-2xl"></div>
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(59,130,246,0.08),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(168,85,247,0.08),transparent_50%)]"></div>
+      <Header />
+      <div className="relative container mx-auto px-4 py-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
           <div className="flex items-center gap-2 flex-wrap">
             <Input

@@ -1,0 +1,302 @@
+"""
+Unit tests for Gmail SMTP primary + automatic Brevo API fallback in email_service.
+All SMTP and HTTP calls are mocked (zero live network traffic).
+"""
+import os
+import smtplib
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+from fastapi import FastAPI
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from routers import email as email_router  # noqa: E402
+from services import email_service  # noqa: E402
+
+
+def _mock_brevo_httpx(message_id: str = "<brevo-msg-123>"):
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status = MagicMock()
+    mock_resp.json.return_value = {"messageId": message_id}
+
+    mock_client = MagicMock()
+    mock_client.post = AsyncMock(return_value=mock_resp)
+
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=mock_client)
+    cm.__aexit__ = AsyncMock(return_value=False)
+    return cm, mock_client
+
+
+class TestEmailServiceTransport(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        email_service._reset_smtp_circuit_breaker()
+
+    def tearDown(self):
+        email_service._reset_smtp_circuit_breaker()
+
+    async def test_gmail_smtp_primary_succeeds_and_strips_app_password_spaces(self):
+        mock_server = MagicMock()
+        smtp_cm = MagicMock()
+        smtp_cm.__enter__ = MagicMock(return_value=mock_server)
+        smtp_cm.__exit__ = MagicMock(return_value=False)
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "SMTP_USER": "sender@gmail.com",
+                    "SMTP_PASS": "abcd efgh ijkl mnop",
+                    "BREVO_API_KEY": "test-brevo-key",
+                },
+                clear=False,
+            ),
+            patch.object(email_service.smtplib, "SMTP_SSL", return_value=smtp_cm) as smtp_cls,
+            patch.object(email_service.httpx, "AsyncClient") as httpx_cls,
+        ):
+            result = await email_service.send_email_via_brevo(
+                to_email="user@example.com",
+                to_name="Test User",
+                subject="Login Alert",
+                html_content="<p>Hello</p>",
+            )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["provider"], "gmail_smtp")
+        self.assertTrue(result["messageId"])
+        smtp_cls.assert_called_once()
+        mock_server.login.assert_called_once_with("sender@gmail.com", "abcdefghijklmnop")
+        mock_server.send_message.assert_called_once()
+        httpx_cls.assert_not_called()
+
+    async def test_falls_back_to_brevo_on_smtp_auth_error(self):
+        mock_server = MagicMock()
+        mock_server.login.side_effect = smtplib.SMTPAuthenticationError(535, b"bad auth")
+        smtp_cm = MagicMock()
+        smtp_cm.__enter__ = MagicMock(return_value=mock_server)
+        smtp_cm.__exit__ = MagicMock(return_value=False)
+
+        brevo_cm, brevo_client = _mock_brevo_httpx("<brevo-auth-fallback>")
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "SMTP_USER": "sender@gmail.com",
+                    "SMTP_PASS": "wrong pass word here",
+                    "BREVO_API_KEY": "test-brevo-key",
+                },
+                clear=False,
+            ),
+            patch.object(email_service.smtplib, "SMTP_SSL", return_value=smtp_cm),
+            patch.object(email_service.httpx, "AsyncClient", return_value=brevo_cm),
+        ):
+            result = await email_service.send_email_via_brevo(
+                to_email="user@example.com",
+                to_name="Test User",
+                subject="Login Alert",
+                html_content="<p>Hello</p>",
+            )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["provider"], "brevo")
+        self.assertEqual(result["messageId"], "<brevo-auth-fallback>")
+        self.assertEqual(email_service._smtp_unreachable_until, 0.0)
+        sent_json = brevo_client.post.call_args.kwargs["json"]
+        self.assertEqual(sent_json["replyTo"]["email"], "sender@gmail.com")
+
+    async def test_circuit_breaker_trips_on_network_timeout_and_skips_next_smtp_attempt(self):
+        brevo_cm, _ = _mock_brevo_httpx("<brevo-timeout-fallback>")
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "SMTP_USER": "sender@gmail.com",
+                    "SMTP_PASS": "abcd efgh ijkl mnop",
+                    "BREVO_API_KEY": "test-brevo-key",
+                },
+                clear=False,
+            ),
+            patch.object(
+                email_service.smtplib,
+                "SMTP_SSL",
+                side_effect=TimeoutError("SMTP timed out"),
+            ) as smtp_cls,
+            patch.object(email_service.httpx, "AsyncClient", return_value=brevo_cm),
+        ):
+            first = await email_service.send_email_via_brevo(
+                to_email="user@example.com",
+                to_name="Test User",
+                subject="First Alert",
+                html_content="<p>1</p>",
+            )
+            second = await email_service.send_email_via_brevo(
+                to_email="user@example.com",
+                to_name="Test User",
+                subject="Second Alert",
+                html_content="<p>2</p>",
+            )
+
+        self.assertEqual(first["provider"], "brevo")
+        self.assertEqual(second["provider"], "brevo")
+        self.assertGreater(email_service._smtp_unreachable_until, 0.0)
+        self.assertEqual(smtp_cls.call_count, 1)
+
+    async def test_uses_brevo_directly_when_smtp_pass_missing(self):
+        brevo_cm, _ = _mock_brevo_httpx("<brevo-direct>")
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "SMTP_USER": "sender@gmail.com",
+                    "SMTP_PASS": "",
+                    "BREVO_API_KEY": "test-brevo-key",
+                },
+                clear=False,
+            ),
+            patch.object(email_service.smtplib, "SMTP_SSL") as smtp_cls,
+            patch.object(email_service.httpx, "AsyncClient", return_value=brevo_cm),
+        ):
+            result = await email_service.send_email_via_brevo(
+                to_email="user@example.com",
+                to_name="Test User",
+                subject="Login Alert",
+                html_content="<p>Hello</p>",
+            )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["provider"], "brevo")
+        self.assertEqual(result["messageId"], "<brevo-direct>")
+        smtp_cls.assert_not_called()
+
+    async def test_raises_when_no_provider_configured(self):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "SMTP_USER": "",
+                    "SMTP_PASS": "",
+                    "BREVO_API_KEY": "",
+                },
+                clear=False,
+            ),
+            self.assertRaises(ValueError),
+        ):
+            await email_service.send_email_via_brevo(
+                to_email="user@example.com",
+                to_name="Test User",
+                subject="Login Alert",
+                html_content="<p>Hello</p>",
+            )
+
+
+def _make_email_client() -> httpx.AsyncClient:
+    app = FastAPI()
+    app.include_router(email_router.router, prefix="/api")
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    )
+
+
+class TestEmailAlertsToggleEnforcement(unittest.IsolatedAsyncioTestCase):
+    def _mock_supabase_with_user(self, user_metadata: dict, user_id: str = "u-1", email: str = "user@example.com"):
+        user = SimpleNamespace(id=user_id, email=email, user_metadata=user_metadata)
+        sb = MagicMock()
+        sb.auth.admin.list_users.return_value = [user]
+        sb.auth.admin.get_user_by_id.return_value = SimpleNamespace(user=user)
+        return sb
+
+    async def test_signin_email_sends_by_default_when_setting_unset(self):
+        mock_sb = self._mock_supabase_with_user(user_metadata={})
+        mock_send = AsyncMock(return_value={"success": True, "messageId": "<m1>", "provider": "gmail_smtp"})
+        with (
+            patch.object(email_router, "get_admin_client", return_value=mock_sb),
+            patch.object(email_router, "send_email_via_brevo", mock_send),
+        ):
+            async with _make_email_client() as client:
+                res = await client.post("/api/send-signin-email", json={"email": "user@example.com", "fullName": "User"})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["success"])
+        self.assertFalse(res.json().get("skipped", False))
+        mock_send.assert_awaited_once()
+
+    async def test_signin_email_skipped_when_email_alerts_disabled(self):
+        mock_sb = self._mock_supabase_with_user(user_metadata={"email_alerts_enabled": False})
+        mock_send = AsyncMock()
+        with (
+            patch.object(email_router, "get_admin_client", return_value=mock_sb),
+            patch.object(email_router, "send_email_via_brevo", mock_send),
+        ):
+            async with _make_email_client() as client:
+                res = await client.post("/api/send-signin-email", json={"email": "user@example.com", "fullName": "User"})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["success"])
+        self.assertTrue(body["skipped"])
+        self.assertEqual(body["reason"], "email_alerts_disabled")
+        mock_send.assert_not_awaited()
+
+    async def test_signup_email_skipped_when_email_alerts_disabled(self):
+        mock_sb = self._mock_supabase_with_user(user_metadata={"email_alerts_enabled": False})
+        mock_send = AsyncMock()
+        with (
+            patch.object(email_router, "get_admin_client", return_value=mock_sb),
+            patch.object(email_router, "send_email_via_brevo", mock_send),
+        ):
+            async with _make_email_client() as client:
+                res = await client.post("/api/send-signup-email", json={"email": "user@example.com", "fullName": "User"})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["success"])
+        self.assertTrue(body["skipped"])
+        mock_send.assert_not_awaited()
+
+    async def test_digest_email_skipped_when_email_alerts_disabled_by_user_id(self):
+        mock_sb = self._mock_supabase_with_user(
+            user_metadata={"email_alerts_enabled": False},
+            user_id="digest-user-99",
+            email="user@example.com",
+        )
+        mock_send = AsyncMock()
+        with (
+            patch.object(email_router, "get_admin_client", return_value=mock_sb),
+            patch.object(email_router, "send_email_via_brevo", mock_send),
+        ):
+            async with _make_email_client() as client:
+                res = await client.post(
+                    "/api/send-digest-email",
+                    json={"email": "user@example.com", "userId": "digest-user-99", "frequency": "weekly"},
+                )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["success"])
+        self.assertTrue(body["skipped"])
+        mock_sb.auth.admin.get_user_by_id.assert_called_once_with("digest-user-99")
+        mock_send.assert_not_awaited()
+
+    async def test_otp_email_blocked_when_email_alerts_disabled(self):
+        mock_sb = self._mock_supabase_with_user(user_metadata={"email_alerts_enabled": False})
+        mock_send = AsyncMock()
+        with (
+            patch.object(email_router, "get_admin_client", return_value=mock_sb),
+            patch.object(email_router, "send_email_via_brevo", mock_send),
+        ):
+            async with _make_email_client() as client:
+                res = await client.post("/api/send-otp-email", json={"email": "user@example.com"})
+        self.assertEqual(res.status_code, 403)
+        self.assertIn("Email alerts", res.json()["detail"])
+        mock_send.assert_not_awaited()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { LanguageProvider } from "@/contexts/LanguageContext";
+import { ProfileMenuProvider } from "@/contexts/ProfileMenuContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Footer from "@/components/Footer";
 import { startBackendKeepAlive } from "@/utils/backendWakeup";
@@ -21,6 +22,7 @@ import Login from "./pages/auth/Login";
 import Signup from "./pages/auth/Signup";
 import ForgotPassword from "./pages/auth/ForgotPassword";
 import EmailConfirmation from "./pages/auth/EmailConfirmation";
+import GoogleCallback from "./pages/auth/GoogleCallback";
 import NotFound from "./pages/NotFound";
 import Privacy from "./pages/legal/Privacy";
 import TermsOfUse from "./pages/legal/TermsOfUse";
@@ -49,12 +51,14 @@ const App = () => {
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <LanguageProvider>
             <AuthProvider>
-              <Routes>
+              <ProfileMenuProvider>
+                <Routes>
                 <Route path="/" element={<Home />} />
                 <Route path="/auth/login" element={<Login />} />
                 <Route path="/auth/signup" element={<Signup />} />
                 <Route path="/auth/forgot-password" element={<ForgotPassword />} />
                 <Route path="/auth/email-confirmation" element={<EmailConfirmation />} />
+                <Route path="/auth/google/callback" element={<GoogleCallback />} />
                 <Route
                   path="/applications"
                   element={
@@ -126,8 +130,9 @@ const App = () => {
                 {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
                 <Route path="*" element={<NotFound />} />
               </Routes>
-              <ChatBot />
-              <Footer />
+                <ChatBot />
+                <Footer />
+              </ProfileMenuProvider>
             </AuthProvider>
           </LanguageProvider>
         </BrowserRouter>

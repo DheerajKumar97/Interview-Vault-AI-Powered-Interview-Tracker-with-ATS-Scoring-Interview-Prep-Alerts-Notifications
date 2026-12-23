@@ -9,6 +9,7 @@ import { Upload, ArrowLeft, FileText, Building2, MessageSquare, Loader2, Key } f
 import Header from "@/components/Header";
 import CurrentAIModelBadge, { AIModelStatus } from "@/components/CurrentAIModelBadge";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useProfileMenu } from "@/contexts/ProfileMenuContext";
 import { toast } from "sonner";
 import {
     Select,
@@ -31,6 +32,7 @@ interface Application {
 const InterviewPreparation = () => {
     const navigate = useNavigate();
     const { t } = useLanguage();
+    const { addNotification } = useProfileMenu();
     const [applications, setApplications] = useState<Application[]>([]);
     const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
     const [loading, setLoading] = useState(true);
@@ -248,6 +250,10 @@ const InterviewPreparation = () => {
 
             setResumeText(fullText.trim());
             setResumeLoadedAt(new Date());
+            addNotification(
+                "Resume Uploaded",
+                `Your resume "${file.name}" was uploaded successfully.`
+            );
             toast.success(t("Resume uploaded successfully!"));
             e.target.value = '';
         } catch (error: any) {
@@ -432,17 +438,15 @@ const InterviewPreparation = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
-            <div className="absolute inset-0 bg-white/60 backdrop-blur-2xl"></div>
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(59,130,246,0.08),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(168,85,247,0.08),transparent_50%)]"></div>
+        <div className="relative min-h-screen bg-gradient-to-br from-gray-50 via-white to-blue-50">
+            <div className="pointer-events-none absolute inset-0 bg-white/60 backdrop-blur-2xl"></div>
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(59,130,246,0.08),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(168,85,247,0.08),transparent_50%)]"></div>
 
             <LoadingOverlay isLoading={generatingQuestions} message="Generating Interview Questions..." />
 
-            <div className="relative container mx-auto px-4 pb-8 pt-4">
-                <div className="mb-6">
-                    <Header />
-                </div>
+            <Header />
 
+            <div className="relative container mx-auto px-4 py-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
                     <div className="flex items-center gap-2 flex-wrap">
                         <Input

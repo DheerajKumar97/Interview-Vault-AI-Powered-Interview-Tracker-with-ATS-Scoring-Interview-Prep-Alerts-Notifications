@@ -10,6 +10,7 @@ import { ArrowLeft, Plus, Building2, Briefcase, Calendar, Eye, Pencil, Save } fr
 import { toast } from "sonner";
 import Header from "@/components/Header";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useProfileMenu } from "@/contexts/ProfileMenuContext";
 import {
   Dialog,
   DialogContent,
@@ -155,6 +156,7 @@ const ApplicationDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { t } = useLanguage();
+  const { addNotification } = useProfileMenu();
   const [application, setApplication] = useState<Application | null>(null);
   const [events, setEvents] = useState<InterviewEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -338,6 +340,10 @@ const ApplicationDetail = () => {
         }
       }
 
+      addNotification(
+        "Application Updated",
+        `Updated details for ${application?.companies?.name || "application"} — ${editFormData.job_title || application?.job_title || ""}.`
+      );
       toast.success("Application and Company details updated successfully");
       setEditDialogOpen(false);
       fetchApplication();
@@ -416,6 +422,10 @@ const ApplicationDetail = () => {
       }
 
       console.log("Status updated successfully!");
+      addNotification(
+        "Event Added",
+        `${application.companies?.name || "Application"}: ${eventFormData.eventType.replace(/_/g, " ")} added and status updated to "${newStatus}".`
+      );
       toast.success("Event added and status updated successfully!");
       setDialogOpen(false);
       setValidationError("");
@@ -508,11 +518,9 @@ const ApplicationDetail = () => {
 
   return (
     <div className="min-h-screen bg-white">
-      <div className="absolute top-0 left-0 right-0 z-10 p-4">
-        <Header />
-      </div>
-      <div className="relative container mx-auto px-4 pb-8 pt-2 max-w-4xl">
-        <div className="flex items-center justify-between mb-6 pt-40">
+      <Header />
+      <div className="relative container mx-auto px-4 py-6 max-w-4xl">
+        <div className="flex items-center justify-between mb-6">
           <div className="flex gap-2">
             <Button
               onClick={() => navigate("/applications")}
