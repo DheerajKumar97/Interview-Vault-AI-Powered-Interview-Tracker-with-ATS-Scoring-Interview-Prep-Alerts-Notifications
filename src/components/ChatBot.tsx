@@ -477,30 +477,38 @@ export default function ChatBot() {
         // BUG FIX: Save to storage IMMEDIATELY to prevent loss on auth state change/refresh
         // We need the user ID here.
         try {
+            const { data: { session } } = await supabase.auth.getSession();
             const { data: { user } } = await supabase.auth.getUser();
+            const authHeaders = session?.access_token
+                ? { Authorization: `Bearer ${session.access_token}` }
+                : {};
             saveChatToStorage(user?.id || null, updatedMessages);
 
             setInputMessage('');
             setIsLoading(true);
 
             // ... rest of API call
-            const response = await axios.post(`${API_BASE_URL}/chat`, {
-                message: inputMessage,
-                conversationHistory: messages.map((m) => ({
-                    role: m.sender === 'user' ? 'user' : 'assistant',
-                    content: m.text,
-                })),
-                user: user ? {
-                    id: user.id,
-                    email: user.email,
-                    name: user.user_metadata?.full_name || user.email?.split('@')[0],
-                    isAuthenticated: true,
-                    messageCount: userMessageCount
-                } : {
-                    isAuthenticated: false,
-                    messageCount: userMessageCount
-                }
-            });
+            const response = await axios.post(
+                `${API_BASE_URL}/chat`,
+                {
+                    message: inputMessage,
+                    conversationHistory: messages.map((m) => ({
+                        role: m.sender === 'user' ? 'user' : 'assistant',
+                        content: m.text,
+                    })),
+                    user: user ? {
+                        id: user.id,
+                        email: user.email,
+                        name: user.user_metadata?.full_name || user.email?.split('@')[0],
+                        isAuthenticated: true,
+                        messageCount: userMessageCount
+                    } : {
+                        isAuthenticated: false,
+                        messageCount: userMessageCount
+                    }
+                },
+                { headers: authHeaders }
+            );
 
             // Increment user message count after sending
             setUserMessageCount(prev => prev + 1);
@@ -525,11 +533,15 @@ export default function ChatBot() {
                 saveChatToStorage(user?.id || null, newMessages);
                 return newMessages;
             });
-        } catch (error) {
+        } catch (error: any) {
             console.error('Error sending message:', error);
+            const rateLimitMessage =
+                error?.response?.status === 429 && error?.response?.data?.message
+                    ? error.response.data.message
+                    : null;
             const errorMessage: Message = {
                 id: (Date.now() + 1).toString(),
-                text: "I'm sorry, I encountered an error. Please try again or contact support at interviewvault.2026@gmail.com",
+                text: rateLimitMessage || "I'm sorry, I encountered an error. Please try again or contact support at interviewvault.2026@gmail.com",
                 sender: 'bot',
                 timestamp: new Date(),
             };
@@ -562,23 +574,31 @@ export default function ChatBot() {
         setReasoningSteps(['🔍 Starting web agent...', '📋 Analyzing your profile...']);
 
         try {
+            const { data: { session } } = await supabase.auth.getSession();
             const { data: { user } } = await supabase.auth.getUser();
+            const authHeaders = session?.access_token
+                ? { Authorization: `Bearer ${session.access_token}` }
+                : {};
 
-            const response = await axios.post(`${API_BASE_URL}/chat`, {
-                message: query,
-                conversationHistory: [],
-                user: user ? {
-                    id: user.id,
-                    email: user.email,
-                    name: user.user_metadata?.full_name || user.email?.split('@')[0],
-                    isAuthenticated: true,
-                    messageCount: userMessageCount
-                } : {
-                    isAuthenticated: false,
-                    messageCount: userMessageCount
+            const response = await axios.post(
+                `${API_BASE_URL}/chat`,
+                {
+                    message: query,
+                    conversationHistory: [],
+                    user: user ? {
+                        id: user.id,
+                        email: user.email,
+                        name: user.user_metadata?.full_name || user.email?.split('@')[0],
+                        isAuthenticated: true,
+                        messageCount: userMessageCount
+                    } : {
+                        isAuthenticated: false,
+                        messageCount: userMessageCount
+                    },
+                    useWebAgent: true
                 },
-                useWebAgent: true
-            });
+                { headers: authHeaders }
+            );
 
             // Show actual reasoning steps from backend
             if (response.data.reasoningSteps && response.data.reasoningSteps.length > 0) {
@@ -605,7 +625,7 @@ export default function ChatBot() {
                 saveChatToStorage(user?.id || null, newMessages);
                 return newMessages;
             });
-        } catch (error) {
+        } catch (error: any) {
             console.error('Error in web agent search:', error);
             setReasoningSteps(prev => [...prev, '❌ Error occurred']);
             setTimeout(() => {
@@ -613,10 +633,15 @@ export default function ChatBot() {
                 setReasoningSteps([]);
             }, 1000);
 
+            const rateLimitMessage =
+                error?.response?.status === 429 && error?.response?.data?.message
+                    ? error.response.data.message
+                    : null;
+
             setMessages(prev => {
                 const errorMsg: Message = {
                     id: (Date.now() + 1).toString(),
-                    text: "I encountered an error while searching. Please try again.",
+                    text: rateLimitMessage || "I encountered an error while searching. Please try again.",
                     sender: 'bot',
                     timestamp: new Date(),
                 };

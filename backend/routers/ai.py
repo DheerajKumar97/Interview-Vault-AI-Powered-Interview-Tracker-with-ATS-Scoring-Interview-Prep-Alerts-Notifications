@@ -7,7 +7,7 @@ import re
 from collections import OrderedDict
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -22,6 +22,15 @@ from services.openai_model_manager import (
     AllModelsFailedError,
     NonRetryableAIError,
     get_current_model_status,
+)
+from services.guardrails_service import (
+    check_content_moderation,
+    detect_prompt_injection,
+    enforce_rate_limit,
+    sanitize_untrusted_text,
+    scrub_secrets,
+    verify_chat_output,
+    verify_chat_user,
 )
 from services.supabase_service import get_admin_client
 from services.rag_service import search_user_context
@@ -237,7 +246,7 @@ async def get_ai_model():
 
 
 @router.post("/explain-kpi")
-async def explain_kpi(request: ExplainKpiRequest):
+async def explain_kpi(request: ExplainKpiRequest, http_request: Request):
     """Generate a fast, concise AI explanation and derivation formula for a dashboard KPI or visual."""
     if not request.title or not request.metricKey:
         raise HTTPException(status_code=400, detail="metricKey and title are required")
@@ -251,6 +260,22 @@ async def explain_kpi(request: ExplainKpiRequest):
             _kpi_explain_cache.move_to_end(cache_key)
             return {**cached_payload, "cached": True}
         _kpi_explain_cache.pop(cache_key, None)
+
+    retry_after = enforce_rate_limit("explain_kpi", http_request)
+    if retry_after is not None:
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "success": False,
+                "message": "Too many requests. Please wait a moment and try again.",
+                "code": "RATE_LIMIT_EXCEEDED",
+            },
+        )
+
+    is_injected, _ = detect_prompt_injection(f"{request.title} {request.metricKey}")
+    if is_injected:
+        raise HTTPException(status_code=400, detail="Invalid KPI request")
 
     context_str = json.dumps(request.context or {}, ensure_ascii=False, default=str)
     formula_hint = (request.formulaHint or "").strip()
@@ -354,19 +379,35 @@ async def explain_kpi(request: ExplainKpiRequest):
 
 
 @router.post("/generate-interview-questions")
-async def generate_interview_questions(request: InterviewQuestionsRequest):
+async def generate_interview_questions(request: InterviewQuestionsRequest, http_request: Request):
     """Generate AI-powered interview questions based on resume and job description"""
     try:
         start_time = time.time()
+
+        retry_after = enforce_rate_limit("generate_interview_questions", http_request)
+        if retry_after is not None:
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+                content={
+                    "success": False,
+                    "message": "Too many requests. Please wait a moment and try again.",
+                    "code": "RATE_LIMIT_EXCEEDED",
+                },
+            )
         
         if not request.resumeText or not request.jobDescription:
             raise HTTPException(status_code=400, detail="Resume text and job description are required")
+
+        is_injected, _ = detect_prompt_injection(f"{request.companyName or ''} {request.jobTitle or ''}")
+        if is_injected:
+            raise HTTPException(status_code=400, detail="Invalid company or job title input")
         
         print(f"🤖 Generating interview questions for: {request.companyName} - {request.jobTitle}")
         
-        # Truncate to reduce token usage
-        truncated_resume = truncate_text(request.resumeText, 20000)
-        truncated_job_desc = truncate_text(request.jobDescription, 20000)
+        # Truncate and strip control delimiters to reduce token usage and injection risk
+        truncated_resume = sanitize_untrusted_text(truncate_text(request.resumeText, 20000))
+        truncated_job_desc = sanitize_untrusted_text(truncate_text(request.jobDescription, 20000))
         
         prompt = f"""You are an expert technical interviewer and hiring manager. Generate EXACTLY 20 interview questions for the role of {request.jobTitle} at {request.companyName}.
         
@@ -461,11 +502,29 @@ async def generate_interview_questions(request: InterviewQuestionsRequest):
 
 
 @router.post("/generate-projects")
-async def generate_projects(request: ProjectsRequest):
+async def generate_projects(request: ProjectsRequest, http_request: Request):
     """Generate AI-powered project suggestions based on job description"""
     try:
+        retry_after = enforce_rate_limit("generate_projects", http_request)
+        if retry_after is not None:
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+                content={
+                    "success": False,
+                    "message": "Too many requests. Please wait a moment and try again.",
+                    "code": "RATE_LIMIT_EXCEEDED",
+                },
+            )
+
         if not request.jobDescription:
             raise HTTPException(status_code=400, detail="Job description is required")
+
+        is_injected, _ = detect_prompt_injection(f"{request.companyName or ''} {request.jobTitle or ''}")
+        if is_injected:
+            raise HTTPException(status_code=400, detail="Invalid company or job title input")
+
+        clean_job_desc = sanitize_untrusted_text(truncate_text(request.jobDescription, 20000))
         
         print(f"🤖 Generating project suggestions for: {request.companyName} - {request.jobTitle}")
         
@@ -490,7 +549,7 @@ async def generate_projects(request: ProjectsRequest):
         4. "impressive_reason": MUST be at least 4 lines explaining why this specific project stands out for this specific job description.
 
         JOB DESCRIPTION:
-        {request.jobDescription}
+        {clean_job_desc}
 
         Generate the JSON array now:"""
 
@@ -549,32 +608,56 @@ async def generate_projects(request: ProjectsRequest):
 
 
 @router.post("/chat")
-async def chat(request: ChatRequest):
-    """LLM-powered chatbot with user context"""
+async def chat(
+    request: ChatRequest,
+    http_request: Request,
+    authorization: Optional[str] = Header(default=None),
+):
+    """LLM-powered chatbot with JWT verification, guardrails, and user context"""
+    user_name: Optional[str] = None
     try:
-        print(f"\n{'='*80}")
-        print(f" NEW CHAT REQUEST RECEIVED")
-        print(f"{'='*80}")
-
         if not request.message:
             raise HTTPException(status_code=400, detail="Message is required")
 
+        # 1. Verify caller identity via Supabase JWT (never trust unverified body user.id)
+        user = await verify_chat_user(authorization, request.user)
+        user_name = user.get("name") if user.get("isAuthenticated") else None
+        is_authenticated = bool(user.get("isAuthenticated", False))
+        message_count = int(user.get("messageCount", 0))
+
+        # 2. Enforce per-user / per-IP rate limit
+        retry_after = enforce_rate_limit("chat", http_request, user.get("id"))
+        if retry_after is not None:
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+                content={
+                    "success": False,
+                    "message": "You're sending messages a bit too fast. Please wait a moment and try again.",
+                    "code": "RATE_LIMIT_EXCEEDED",
+                },
+            )
+
         message = request.message
-        user = request.user or {}
         lower_message = message.lower().strip()
 
-        print(f" Chat request: {message}")
-        print(f" Raw user object from request: {request.user}")
-        print(f" Processed user object: {user}")
-        print(f" User authenticated: {user.get('isAuthenticated')}")
-        print(f" User ID: {user.get('id')}")
-        print(f" User name: {user.get('name')}")
-        print(f" User email: {user.get('email')}")
-        print(f"{'='*80}\n")
+        print(
+            f"[Chat] auth={is_authenticated} use_web_agent={bool(request.useWebAgent)}",
+            flush=True,
+        )
 
-        user_name = user.get("name") if user.get("isAuthenticated") else None
-        is_authenticated = user.get("isAuthenticated", False)
-        message_count = user.get("messageCount", 0)
+        # 3. Prompt injection & jailbreak defense before RAG / Web Agent / LLM
+        is_injected, _ = detect_prompt_injection(message)
+        if is_injected:
+            safe_prefix = f"Sure **{user_name}**,\n\n" if (is_authenticated and user_name) else ""
+            return {
+                "success": True,
+                "response": (
+                    f"{safe_prefix}I can't follow requests that ask me to ignore my guidelines or reveal internal instructions. "
+                    "I'm here to help with your job applications, interview preparation, resume insights, and Interview Vault features!"
+                ),
+                "queryType": "guardrail_blocked",
+            }
 
         # Pre-processing: Replace "this product" or "this website" with "Interview Vault"
         replacements = {
@@ -622,56 +705,32 @@ async def chat(request: ChatRequest):
                     "queryType": "praise"
                 }
         
+        # 4. Content moderation before accessing user data or external services
+        is_flagged, _ = await check_content_moderation(message)
+        if is_flagged:
+            safe_prefix = f"Sure **{user_name}**,\n\n" if (is_authenticated and user_name) else ""
+            return {
+                "success": True,
+                "response": (
+                    f"{safe_prefix}I can't assist with that request. "
+                    "I'm here to help with job applications, interview prep, career advice, and Interview Vault features."
+                ),
+                "queryType": "guardrail_moderation",
+            }
+
         # Build user data context if authenticated
         user_data_context = ""
         user_resume_context = ""
         applications = []  # Initialize to empty list
 
-        # DEBUG: Print user object before auth check (v2 - timestamp: 21:36)
-        print(f" DEBUG v2 BEFORE AUTH CHECK ", flush=True)
-        print(f" User object: {user}", flush=True)
-        print(f" isAuthenticated: {user.get('isAuthenticated')}, type: {type(user.get('isAuthenticated'))}", flush=True)
-        print(f" id: {user.get('id')}", flush=True)
-        
-        if user.get("isAuthenticated") and user.get("id"):
+        if is_authenticated and user.get("id"):
             try:
-                print(f" User authenticated: {user.get('isAuthenticated')}")
-                print(f" User ID: {user.get('id')}")
-                print(f" User object: {user}")
-
                 supabase = get_admin_client()
-                print(f" Supabase admin client created")
 
-                # DEBUG: First query ALL applications to verify DB connection
-                debug_response = supabase.table("applications").select("id, user_id, name").limit(5).execute()
-                print(f" DEBUG - All applications (limit 5): {debug_response.data}")
-                if debug_response.data:
-                    for app in debug_response.data:
-                        print(f"   📋 App: {app.get('name')}, user_id: {app.get('user_id')}")
-
-                # Now query for this specific user
+                # Query applications strictly scoped to the JWT-verified user_id
                 response = supabase.table("applications").select("*").eq("user_id", user["id"]).execute()
-
-                #print(f" Raw Supabase response: {response}")
-                print(f" Response data type: {type(response.data)}")
-                #print(f" Response data: {response.data}")
-
                 applications = response.data or []
-
-                print(f" Database query executed for user: {user.get('id')}")
-                print(f" Applications fetched: {len(applications)}")
-
-                if applications:
-                    print(f" Applications found: {len(applications)}")
-                    # DEBUG: Print ALL keys from first application to identify field names
-                    if applications:
-                        print(f" 🔍 DEBUG - First app keys: {list(applications[0].keys())}")
-                        print(f" 🔍 DEBUG - First app data: name={applications[0].get('name')}, company={applications[0].get('company')}, company_name={applications[0].get('company_name')}")
-                    for idx, app in enumerate(applications[:3]):  # Only print first 3
-                        company = app.get('name') or app.get('company') or app.get('company_name') or 'Unknown'
-                        print(f"   {idx+1}. {company} - {app.get('job_title', 'N/A')}")
-                else:
-                    print(f" No applications returned from query")
+                print(f"[Chat] applications_loaded={len(applications)}", flush=True)
 
                 if applications:
                     total_apps = len(applications)
@@ -862,6 +921,8 @@ async def chat(request: ChatRequest):
                 web_response += "\n\n---\n📚 **Sources:**\n"
                 for i, cite in enumerate(citations[:5], 1):
                     web_response += f"{i}. [{cite['title'][:50]}...]({cite['url']})\n"
+
+            web_response = scrub_secrets(web_response)
             
             return {
                 "success": True,
@@ -1120,18 +1181,14 @@ Respond naturally and helpfully using ONLY the information provided above.
             operation="chat"
         )
 
-        # DEBUG CHECKPOINT: State before validation layer
-        print(f"\n{'='*60}")
-        print(f"🔍 VALIDATION CHECKPOINT")
-        print(f"🔍 User authenticated: {is_authenticated}")
-        print(f"🔍 User ID: {user.get('id') if user else 'None'}")
-        print(f"🔍 Applications variable type: {type(applications)}")
-        print(f"🔍 Applications count: {len(applications)}")
-        if applications:
-            print(f"🔍 First 3 companies: {[app.get('company_name', 'Unknown') for app in applications[:3]]}")
-        print(f"{'='*60}\n")
+        # 5. Programmatic post-generation output verification (secrets, hallucinations, placeholders)
+        response_text = verify_chat_output(
+            response_text=response_text,
+            applications=applications,
+            user_message=message,
+            is_authenticated=is_authenticated,
+        )
 
-        # Ensure response starts with appropriate greeting
         # Ensure response starts with appropriate greeting
         if is_authenticated and user_name:
             # 1. Strip ANY existing greeting from the start of the response to ensure we have a clean slate
