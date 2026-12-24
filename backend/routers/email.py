@@ -8,17 +8,19 @@ import time
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, EmailStr
 
 from config import settings
 from services.email_service import (
+    SUPPORT_INBOX_EMAIL,
     send_email_via_brevo,
     get_signin_email_html,
     get_signup_email_html,
     get_otp_email_html,
+    get_support_query_email_html,
 )
-from services.supabase_service import get_admin_client
+from services.supabase_service import get_admin_client, require_authenticated_user
 from routers.auth import _find_supabase_user_by_email
 
 router = APIRouter()
@@ -80,6 +82,14 @@ class DigestEmailRequest(BaseModel):
 
 class OTPEmailRequest(BaseModel):
     email: EmailStr
+
+
+class SupportQueryEmailRequest(BaseModel):
+    userName: Optional[str] = None
+    userEmail: Optional[EmailStr] = None
+    query: str
+    description: str
+    sentTime: Optional[str] = None
 
 
 # Helper function to sign OTP
@@ -210,6 +220,61 @@ async def send_otp_email(request: OTPEmailRequest):
     except Exception as e:
         print(f" Error sending OTP email: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to send OTP email: {str(e)}")
+
+
+@router.post("/send-support-email")
+async def send_support_email(
+    request: SupportQueryEmailRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Forward a Help & Support query from the authenticated user to interviewvault.2026@gmail.com."""
+    _, auth_email, _ = require_authenticated_user(authorization)
+
+    cleaned_query = (request.query or "").strip()
+    cleaned_description = (request.description or "").strip()
+    if not cleaned_query or not cleaned_description:
+        raise HTTPException(status_code=400, detail="Both query and description are required.")
+
+    effective_user_email = str(request.userEmail or auth_email).strip()
+    effective_user_name = (
+        request.userName or (effective_user_email.split("@")[0] if "@" in effective_user_email else "User")
+    ).strip()
+    effective_sent_time = (request.sentTime or datetime.now().strftime("%Y-%m-%d %H:%M:%S")).strip()
+
+    try:
+        html_content = get_support_query_email_html(
+            user_name=effective_user_name,
+            user_email=effective_user_email,
+            query=cleaned_query,
+            description=cleaned_description,
+            sent_time=effective_sent_time,
+        )
+
+        result = await send_email_via_brevo(
+            to_email=SUPPORT_INBOX_EMAIL,
+            to_name="Interview Vault Support",
+            subject=f"📩 Support Query from {effective_user_name}: {cleaned_query}",
+            html_content=html_content,
+            sender_name=f"{effective_user_name} via Interview Vault",
+            reply_to_email=effective_user_email,
+            reply_to_name=effective_user_name,
+        )
+
+        print(
+            f"[Email] Support query sent to {SUPPORT_INBOX_EMAIL} via {result.get('provider', 'brevo')}",
+            flush=True,
+        )
+        return {
+            "success": True,
+            "messageId": result.get("messageId"),
+            "provider": result.get("provider"),
+            "to": SUPPORT_INBOX_EMAIL,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"[Email] Failed to send support query: {type(exc).__name__}", flush=True)
+        raise HTTPException(status_code=500, detail="Failed to send support query. Please try again.")
 
 
 @router.post("/send-digest-email")

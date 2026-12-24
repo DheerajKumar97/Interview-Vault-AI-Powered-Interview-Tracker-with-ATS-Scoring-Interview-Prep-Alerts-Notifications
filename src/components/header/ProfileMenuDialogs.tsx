@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Download,
+  Loader2,
   Plus,
   Search,
   Trash2,
@@ -10,6 +11,8 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { supabase } from '@/integrations/supabase/client';
+import { getApiEndpoint } from '@/config/api';
 import {
   Dialog,
   DialogContent,
@@ -186,6 +189,7 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
   const [supportSubject, setSupportSubject] = useState('');
   const [supportMessage, setSupportMessage] = useState('');
   const [supportError, setSupportError] = useState('');
+  const [supportSending, setSupportSending] = useState(false);
   const [supportSubmitted, setSupportSubmitted] = useState(false);
 
   // Reset form drafts whenever a dialog opens
@@ -217,6 +221,7 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
       setSupportSubject('');
       setSupportMessage('');
       setSupportError('');
+      setSupportSending(false);
       setSupportSubmitted(false);
     }
   }, [openDialog, activeAccount]);
@@ -370,21 +375,80 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
     );
   }, [faqs, faqQuery]);
 
-  const handleSupportSubmit = (e: React.FormEvent) => {
+  const handleSupportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supportSubject.trim() || !supportMessage.trim()) {
+    const cleanedQuery = supportSubject.trim();
+    const cleanedDescription = supportMessage.trim();
+    if (!cleanedQuery || !cleanedDescription) {
       setSupportError(strings.subjectMessageRequired);
       return;
     }
+
     setSupportError('');
-    setSupportSubmitted(true);
-    toast.success(strings.messageSentTitle);
+    setSupportSending(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        setSupportError('Please sign in to send a support query.');
+        toast.error('Please sign in to send a support query.');
+        return;
+      }
+
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const sentTime = `${new Date().toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'medium',
+      })} (${tz})`;
+
+      const response = await fetch(getApiEndpoint('/send-support-email'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          userName: activeAccount.name,
+          userEmail: activeAccount.email,
+          query: cleanedQuery,
+          description: cleanedDescription,
+          sentTime,
+        }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.detail || payload?.message || 'Failed to send support query.');
+      }
+
+      setSupportSubject('');
+      setSupportMessage('');
+      setSupportSubmitted(true);
+      toast.success(strings.messageSentTitle);
+    } catch (error: any) {
+      const msg = error?.message || 'Failed to send support query. Please try again.';
+      setSupportError(msg);
+      toast.error(msg);
+    } finally {
+      setSupportSending(false);
+    }
   };
 
   const planDescriptions: Record<PlanId, string> = {
     free: strings.planFreeDesc,
     pro: strings.planProDesc,
     enterprise: strings.planEnterpriseDesc,
+  };
+
+  const planIncludesLabels: Record<PlanId, string> = {
+    free: strings.planFreeIncludesLabel,
+    pro: strings.planProIncludesLabel,
+    enterprise: strings.planEnterpriseIncludesLabel,
+  };
+
+  const planFeatures: Record<PlanId, string[]> = {
+    free: strings.planFreeFeatures,
+    pro: strings.planProFeatures,
+    enterprise: strings.planEnterpriseFeatures,
   };
 
   return (
@@ -628,60 +692,108 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
 
       {/* 4. Billing and Plan */}
       <Dialog open={openDialog === 'billing'} onOpenChange={(o) => !o && onClose()}>
-        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{strings.billingAndPlan}</DialogTitle>
             <DialogDescription>{strings.billingDesc}</DialogDescription>
           </DialogHeader>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
             {PLAN_CATALOG.map((item) => {
               const isCurrent = plan === item.id;
+              const isPro = item.id === 'pro';
+              const isEnterprise = item.id === 'enterprise';
               return (
                 <div
                   key={item.id}
-                  className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                  className={`rounded-2xl border p-5 flex flex-col gap-4 transition-all ${
                     isCurrent
-                      ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30'
-                      : 'border-border bg-card'
+                      ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30 shadow-sm ring-1 ring-blue-500/20'
+                      : isPro
+                        ? 'border-purple-500/50 bg-gradient-to-b from-purple-50/50 to-transparent dark:from-purple-950/25 dark:to-transparent shadow-sm'
+                        : 'border-border bg-card'
                   }`}
                 >
-                  <div className="space-y-1.5">
+                  <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-sm">{item.name}</span>
-                      {isCurrent && (
-                        <Badge className="bg-blue-600 text-white text-[10px] px-1.5 py-0">
+                      <span className="font-bold text-base tracking-tight">{item.name}</span>
+                      {isCurrent ? (
+                        <Badge className="bg-blue-600 text-white text-[10px] px-2 py-0.5 font-semibold">
                           {strings.selectedPlan}
                         </Badge>
-                      )}
+                      ) : isPro ? (
+                        <Badge className="bg-gradient-to-r from-blue-600 to-purple-600 text-white border-0 text-[10px] px-2 py-0.5 font-semibold">
+                          {strings.popularBadge}
+                        </Badge>
+                      ) : null}
                     </div>
-                    <p className="text-xl font-bold">
+                    <p className="text-2xl font-extrabold tracking-tight">
                       {item.price}
-                      <span className="text-xs font-normal text-muted-foreground">
+                      <span className="text-xs font-normal text-muted-foreground ml-0.5">
                         {strings.perMonth}
                       </span>
                     </p>
-                    <p className="text-xs text-muted-foreground">{planDescriptions[item.id]}</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed min-h-[2.25rem]">
+                      {planDescriptions[item.id]}
+                    </p>
                   </div>
+
                   <Button
                     type="button"
                     size="sm"
-                    variant={isCurrent ? 'secondary' : 'outline'}
+                    variant={isCurrent ? 'secondary' : isPro ? 'default' : 'outline'}
                     disabled={isCurrent}
                     onClick={() => handleSwitchPlan(item.id, item.name)}
                     className={
-                      !isCurrent ? 'border-blue-200 hover:bg-blue-50 dark:hover:bg-slate-800' : ''
+                      isCurrent
+                        ? 'w-full font-semibold'
+                        : isPro
+                          ? 'w-full font-semibold bg-gradient-to-r from-blue-600 to-purple-600 text-white border-0 hover:from-blue-700 hover:to-purple-700 shadow-sm'
+                          : isEnterprise
+                            ? 'w-full font-semibold border-indigo-300 dark:border-indigo-500/50 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+                            : 'w-full font-semibold border-blue-200 hover:bg-blue-50 dark:hover:bg-slate-800'
                     }
                   >
                     {isCurrent ? (
                       <>
-                        <Check className="h-3.5 w-3.5 mr-1" />
+                        <Check className="h-3.5 w-3.5 mr-1.5" />
                         {strings.currentPlanLabel}
                       </>
                     ) : (
-                      strings.switchPlan
+                      `${strings.getPlanPrefix} ${item.name}`
                     )}
                   </Button>
+
+                  <Separator className="my-0.5" />
+
+                  <div className="space-y-2.5 flex-1">
+                    <p className="text-xs font-semibold text-foreground">
+                      {planIncludesLabels[item.id]}
+                    </p>
+                    <ul className="space-y-2">
+                      {planFeatures[item.id].map((feature, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2 text-xs text-muted-foreground leading-snug"
+                        >
+                          <span
+                            className={`mt-0.5 h-4 w-4 rounded-full flex items-center justify-center shrink-0 ${
+                              isCurrent
+                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'
+                                : isPro
+                                  ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300'
+                                  : isEnterprise
+                                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'
+                                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
+                            }`}
+                          >
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          </span>
+                          <span>{feature}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
               );
             })}
@@ -980,6 +1092,7 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
                   id="sup-subject"
                   value={supportSubject}
                   onChange={(e) => setSupportSubject(e.target.value)}
+                  disabled={supportSending}
                 />
               </div>
               <div className="space-y-1.5">
@@ -989,14 +1102,23 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
                   rows={3}
                   value={supportMessage}
                   onChange={(e) => setSupportMessage(e.target.value)}
+                  disabled={supportSending}
                 />
               </div>
               {supportError && <p className="text-xs text-destructive">{supportError}</p>}
               <Button
                 type="submit"
+                disabled={supportSending}
                 className="w-full bg-gradient-to-r from-blue-600 to-purple-600 text-white"
               >
-                {strings.sendMessage}
+                {supportSending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Sending...
+                  </>
+                ) : (
+                  strings.sendMessage
+                )}
               </Button>
             </form>
           )}

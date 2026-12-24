@@ -1,13 +1,19 @@
 import { useState, useRef, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { X, Send, Loader2, Maximize2, Minimize2, Trash2, Globe } from 'lucide-react';
 import chatbotAvatar from '@/assets/chatbot-avatar.png';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
-import { Input } from './ui/input';
-import { ScrollArea } from './ui/scroll-area';
+import { Textarea } from './ui/textarea';
 import axios from 'axios';
 import { supabase } from '@/integrations/supabase/client';
 import { API_BASE_URL } from '@/config/api';
+import { useProfileMenu } from '@/contexts/ProfileMenuContext';
+import {
+    APPLICATIONS_UPDATED_EVENT,
+    applyDashboardPatches,
+    dispatchApplicationsFilterPatch,
+} from '@/utils/dashboardConfig';
 
 interface Message {
     id: string;
@@ -16,9 +22,14 @@ interface Message {
     timestamp: Date;
     suggestWebAgent?: boolean;
     originalQuery?: string;
+    agent?: string;
+    awaitingClarification?: boolean;
 }
 
 export default function ChatBot() {
+    const { addNotification } = useProfileMenu();
+    const location = useLocation();
+    const navigate = useNavigate();
     const [isOpen, setIsOpen] = useState(false);
     const [isMaximized, setIsMaximized] = useState(false);
     const [userName, setUserName] = useState<string | null>(null);
@@ -30,7 +41,7 @@ export default function ChatBot() {
     const [reasoningSteps, setReasoningSteps] = useState<string[]>([]);
     const [showReasoning, setShowReasoning] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
-    const inputRef = useRef<HTMLInputElement>(null);
+    const inputRef = useRef<HTMLTextAreaElement>(null);
     const reasoningEndRef = useRef<HTMLDivElement>(null);
 
     // LocalStorage helper functions
@@ -159,11 +170,24 @@ export default function ChatBot() {
         scrollToBottom();
     }, [messages]);
 
+    const resizeTextarea = () => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        const nextHeight = Math.min(el.scrollHeight, 160);
+        el.style.height = `${Math.max(40, nextHeight)}px`;
+    };
+
     useEffect(() => {
         if (isOpen && inputRef.current) {
             inputRef.current.focus();
+            resizeTextarea();
         }
     }, [isOpen]);
+
+    useEffect(() => {
+        resizeTextarea();
+    }, [inputMessage]);
 
     const formatMessage = (text: string) => {
         // Remove horizontal separators (---, ___, ===, etc.) but not table separators
@@ -242,7 +266,7 @@ export default function ChatBot() {
             });
 
             // Build HTML table
-            let tableHtml = '<div class="overflow-x-auto my-2"><table class="w-full border-collapse text-sm">';
+            let tableHtml = '<div class="overflow-x-auto max-w-full my-2"><table class="w-full border-collapse text-sm">';
 
             // Header
             tableHtml += '<thead><tr class="bg-purple-600 text-white">';
@@ -492,9 +516,14 @@ export default function ChatBot() {
                 `${API_BASE_URL}/chat`,
                 {
                     message: inputMessage,
+                    currentPath: location.pathname,
                     conversationHistory: messages.map((m) => ({
                         role: m.sender === 'user' ? 'user' : 'assistant',
                         content: m.text,
+                        ...(m.agent ? { agent: m.agent } : {}),
+                        ...(typeof m.awaitingClarification === 'boolean'
+                            ? { awaitingClarification: m.awaitingClarification }
+                            : {}),
                     })),
                     user: user ? {
                         id: user.id,
@@ -513,6 +542,36 @@ export default function ChatBot() {
             // Increment user message count after sending
             setUserMessageCount(prev => prev + 1);
 
+            // Sync live UI when CRUD Agent mutated applications or BI Dashboard elements
+            if (response.data.crudPerformed) {
+                window.dispatchEvent(new CustomEvent(APPLICATIONS_UPDATED_EVENT));
+                const actionLabel =
+                    response.data.crudAction === 'create'
+                        ? 'Application Added'
+                        : response.data.crudAction === 'delete'
+                            ? 'Application Deleted'
+                            : 'Application Updated';
+                const summaryText = Array.isArray(response.data.crudSummaries) && response.data.crudSummaries.length > 0
+                    ? response.data.crudSummaries.join(' | ')
+                    : 'Your application records were updated by the CRUD Agent.';
+                addNotification(actionLabel, summaryText);
+            }
+
+            if (
+                Array.isArray(response.data.dashboardPatches) &&
+                response.data.dashboardPatches.length > 0 &&
+                user?.id
+            ) {
+                applyDashboardPatches(user.id, response.data.dashboardPatches);
+            }
+
+            if (response.data.applicationsFilterPatch) {
+                dispatchApplicationsFilterPatch(response.data.applicationsFilterPatch);
+                if (location.pathname !== '/applications') {
+                    navigate('/applications');
+                }
+            }
+
             const botMessage: Message = {
                 id: (Date.now() + 1).toString(),
                 text: response.data.response,
@@ -520,6 +579,8 @@ export default function ChatBot() {
                 timestamp: new Date(),
                 suggestWebAgent: response.data.suggestWebAgent || false,
                 originalQuery: response.data.originalQuery || inputMessage,
+                agent: response.data.queryType === 'crud_agent' ? 'crud_agent' : undefined,
+                awaitingClarification: Boolean(response.data.awaitingClarification),
             };
 
             // If web agent is suggested, store the query for later
@@ -556,7 +617,7 @@ export default function ChatBot() {
         }
     };
 
-    const handleKeyPress = (e: React.KeyboardEvent) => {
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSendMessage();
@@ -679,9 +740,9 @@ export default function ChatBot() {
             {/* Chat Window */}
             {isOpen && (
                 <Card
-                    className={`fixed shadow-2xl flex flex-col z-50 border-2 border-purple-200 dark:border-purple-800 animate-in slide-in-from-bottom-4 duration-300 transition-all ${isMaximized
+                    className={`fixed shadow-2xl flex flex-col overflow-hidden z-50 border-2 border-purple-200 dark:border-purple-800 animate-in slide-in-from-bottom-4 duration-300 transition-all ${isMaximized
                         ? 'inset-[12.5%] w-[75vw] h-[75vh]'
-                        : 'bottom-6 right-6 w-[450px] h-[600px]'
+                        : 'bottom-6 right-6 w-[450px] max-w-[calc(100vw-2rem)] h-[600px] max-h-[calc(100vh-3rem)]'
                         }`}
                 >
                     {/* Header */}
@@ -731,22 +792,22 @@ export default function ChatBot() {
                     </div>
 
                     {/* Messages */}
-                    <ScrollArea className="flex-1 p-4">
-                        <div className="space-y-3">
+                    <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4">
+                        <div className="space-y-3 w-full min-w-0">
                             {messages.map((message) => (
                                 <div
                                     key={message.id}
-                                    className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'
+                                    className={`flex w-full min-w-0 ${message.sender === 'user' ? 'justify-end' : 'justify-start'
                                         }`}
                                 >
                                     <div
-                                        className={`max-w-[80%] rounded-lg px-4 py-2 ${message.sender === 'user'
+                                        className={`max-w-[85%] min-w-0 overflow-hidden rounded-xl px-3.5 py-2.5 ${message.sender === 'user'
                                             ? 'bg-purple-600 text-white'
                                             : 'bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100'
                                             }`}
                                     >
                                         <div
-                                            className="text-sm leading-relaxed text-justify"
+                                            className="text-sm leading-relaxed text-left break-words [overflow-wrap:anywhere]"
                                             dangerouslySetInnerHTML={{
                                                 __html: formatMessage(message.text),
                                             }}
@@ -785,7 +846,7 @@ export default function ChatBot() {
                             )}
                             <div ref={messagesEndRef} />
                         </div>
-                    </ScrollArea>
+                    </div>
 
                     {/* Reasoning Container - Shows during web agent search */}
                     {showReasoning && reasoningSteps.length > 0 && (
@@ -811,20 +872,21 @@ export default function ChatBot() {
 
                     {/* Input */}
                     <div className="p-4 border-t bg-gray-50 dark:bg-gray-900">
-                        <div className="flex gap-2">
-                            <Input
+                        <div className="flex items-end gap-2">
+                            <Textarea
                                 ref={inputRef}
+                                rows={1}
                                 value={inputMessage}
                                 onChange={(e) => setInputMessage(e.target.value)}
-                                onKeyPress={handleKeyPress}
-                                placeholder="Type your message..."
+                                onKeyDown={handleKeyDown}
+                                placeholder="Type your message... (Shift+Enter for new line)"
                                 disabled={isLoading}
-                                className="flex-1"
+                                className="flex-1 min-h-[40px] max-h-[160px] resize-none overflow-y-auto py-2.5 leading-snug"
                             />
                             <Button
                                 onClick={handleSendMessage}
                                 disabled={!inputMessage.trim() || isLoading}
-                                className="bg-purple-600 hover:bg-purple-700"
+                                className="h-10 w-10 shrink-0 bg-purple-600 hover:bg-purple-700"
                                 size="icon"
                             >
                                 <Send className="h-4 w-4" />

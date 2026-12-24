@@ -2,6 +2,7 @@
 Interview Vault - Python 3.11 FastAPI Backend
 Main application entry point
 """
+import asyncio
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -14,9 +15,23 @@ from fastapi.responses import FileResponse, JSONResponse
 from config import settings
 
 # Import routers
-from routers import email, auth, ai, utils, analytics, billing
+from routers import email, auth, ai, utils, analytics, billing, time_travel
+from services.time_travel_service import enforce_time_travel_retention
 
 _resources_initialized: bool = False
+_RETENTION_INTERVAL_SECONDS: int = 6 * 60 * 60  # 6 hours
+
+
+async def _periodic_time_travel_retention_loop() -> None:
+    """Periodically enforce the 90-day Time Travel retention/truncation policy."""
+    while True:
+        try:
+            await asyncio.to_thread(enforce_time_travel_retention)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"   Warning: Time Travel retention loop error: {type(exc).__name__}", flush=True)
+        await asyncio.sleep(_RETENTION_INTERVAL_SECONDS)
 
 
 async def prewarm_resources() -> dict[str, bool]:
@@ -82,10 +97,17 @@ async def lifespan(app: FastAPI):
     warmed = await prewarm_resources()
     _resources_initialized = True
     print(f"   Pre-warmed resources: {warmed}", flush=True)
+
+    retention_task = asyncio.create_task(_periodic_time_travel_retention_loop())
     
     yield
     
     # Shutdown
+    retention_task.cancel()
+    try:
+        await retention_task
+    except asyncio.CancelledError:
+        pass
     print(" Interview Vault Python Backend shutting down...", flush=True)
 
 
@@ -113,6 +135,7 @@ app.include_router(ai.router, prefix="/api", tags=["AI"])
 app.include_router(utils.router, prefix="/api", tags=["Utils"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])
 app.include_router(billing.router, prefix="/api", tags=["Billing"])
+app.include_router(time_travel.router, prefix="/api", tags=["Time Travel"])
 
 
 # Health check endpoint

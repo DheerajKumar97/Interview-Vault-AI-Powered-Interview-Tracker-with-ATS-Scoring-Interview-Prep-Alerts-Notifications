@@ -32,7 +32,8 @@ from services.guardrails_service import (
     verify_chat_output,
     verify_chat_user,
 )
-from services.supabase_service import get_admin_client
+from services.supabase_service import extract_bearer_token, get_admin_client
+from services.crud_agent import is_crud_or_dashboard_request, run_crud_agent
 from services.rag_service import search_user_context
 from services.web_agent_service import should_trigger_web_agent, get_web_agent_response
 from Policy_Knowledge_Base import get_policy_knowledge_base
@@ -62,6 +63,7 @@ class ChatRequest(BaseModel):
     conversationHistory: Optional[list] = None
     user: Optional[dict] = None
     useWebAgent: Optional[bool] = False  # Flag to trigger web search
+    currentPath: Optional[str] = None  # Active frontend route (e.g., '/applications', '/dashboard')
 
 
 # Application knowledge base for chatbot
@@ -717,6 +719,21 @@ async def chat(
                 ),
                 "queryType": "guardrail_moderation",
             }
+
+        # 5. Route explicit CRUD, UI filtering & BI Dashboard modification requests to the independent CRUD Agent
+        if not request.useWebAgent and is_crud_or_dashboard_request(
+            message,
+            request.conversationHistory,
+            current_path=request.currentPath,
+        ):
+            access_token = extract_bearer_token(authorization) if is_authenticated else None
+            return await run_crud_agent(
+                user_message=message,
+                conversation_history=request.conversationHistory,
+                verified_user=user,
+                access_token=access_token,
+                current_path=request.currentPath,
+            )
 
         # Build user data context if authenticated
         user_data_context = ""

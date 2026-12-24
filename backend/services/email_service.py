@@ -2,15 +2,19 @@
 Email Service - Send emails via Gmail SMTP (primary) with automatic Brevo API fallback
 """
 import asyncio
+import html
 import os
 import smtplib
 import ssl
 import time
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
+from typing import Optional
 
 import httpx
 from config import settings
+
+SUPPORT_INBOX_EMAIL = "interviewvault.2026@gmail.com"
 
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
@@ -46,12 +50,16 @@ def _send_gmail_smtp_sync(
     subject: str,
     html_content: str,
     sender_name: str,
+    reply_to_email: Optional[str] = None,
+    reply_to_name: Optional[str] = None,
 ) -> str:
     """Send an HTML email synchronously over Gmail SMTP SSL (port 465)."""
     message_id = make_msgid(domain="gmail.com")
     msg = EmailMessage()
     msg["From"] = formataddr((sender_name, smtp_user))
     msg["To"] = formataddr((to_name, to_email)) if to_name else to_email
+    if reply_to_email:
+        msg["Reply-To"] = formataddr((reply_to_name or reply_to_email, reply_to_email))
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = message_id
@@ -74,8 +82,12 @@ async def _send_via_brevo_api(
     sender_name: str,
     sender_email: str,
     brevo_api_key: str,
+    reply_to_email: Optional[str] = None,
+    reply_to_name: Optional[str] = None,
 ) -> dict:
     """Send email via Brevo HTTP API as a fallback transport."""
+    effective_reply_email = (reply_to_email or sender_email).strip()
+    effective_reply_name = (reply_to_name or sender_name).strip()
     email_data = {
         "sender": {
             "name": sender_name,
@@ -88,8 +100,8 @@ async def _send_via_brevo_api(
             }
         ],
         "replyTo": {
-            "name": sender_name,
-            "email": sender_email,
+            "name": effective_reply_name,
+            "email": effective_reply_email,
         },
         "subject": subject,
         "htmlContent": html_content,
@@ -125,6 +137,8 @@ async def send_email_via_brevo(
     html_content: str,
     sender_name: str = "Interview Vault",
     sender_email: str = None,
+    reply_to_email: Optional[str] = None,
+    reply_to_name: Optional[str] = None,
 ) -> dict:
     """
     Send email using Gmail SMTP (primary, full DMARC/DKIM alignment for @gmail.com)
@@ -153,6 +167,8 @@ async def send_email_via_brevo(
                 subject,
                 html_content,
                 sender_name,
+                reply_to_email,
+                reply_to_name,
             )
             return {
                 "success": True,
@@ -188,6 +204,8 @@ async def send_email_via_brevo(
         sender_name=sender_name,
         sender_email=effective_sender,
         brevo_api_key=brevo_api_key,
+        reply_to_email=reply_to_email,
+        reply_to_name=reply_to_name,
     )
 
 
@@ -384,6 +402,72 @@ def get_otp_email_html(otp: str) -> str:
             </div>
             <div class="footer">
                 <p>&copy; 2025 Interview Vault Security</p>
+            </div>
+        </div>
+    </body>
+    </html>
+    '''
+
+
+def get_support_query_email_html(
+    user_name: str,
+    user_email: str,
+    query: str,
+    description: str,
+    sent_time: str,
+) -> str:
+    """Generate HTML for a Help & Support user query email sent to the support inbox."""
+    safe_name = html.escape(user_name or "User")
+    safe_email = html.escape(user_email or "Not provided")
+    safe_query = html.escape(query or "")
+    safe_description = html.escape(description or "").replace("\n", "<br>")
+    safe_time = html.escape(sent_time or "")
+
+    return f'''
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <style>
+            body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #f4f6fb; margin: 0; padding: 0; }}
+            .container {{ max-width: 620px; margin: 24px auto; background: #ffffff; border-radius: 12px; box-shadow: 0 4px 20px rgba(23,37,84,0.08); overflow: hidden; border: 1px solid #e2e8f0; }}
+            .header {{ background: linear-gradient(135deg, #2563eb 0%, #9333ea 100%); color: #ffffff; padding: 28px 24px; text-align: left; }}
+            .header h1 {{ margin: 0; font-size: 20px; font-weight: 700; }}
+            .header p {{ margin: 6px 0 0; font-size: 13px; color: rgba(255,255,255,0.88); }}
+            .content {{ padding: 24px; color: #1e293b; }}
+            .details-table {{ width: 100%; border-collapse: collapse; margin-bottom: 20px; }}
+            .details-table td {{ padding: 10px 12px; border-bottom: 1px solid #e2e8f0; font-size: 14px; vertical-align: top; }}
+            .details-label {{ font-weight: 600; color: #475569; width: 150px; background-color: #f8fafc; }}
+            .desc-label {{ font-size: 13px; font-weight: 700; color: #334155; margin: 0 0 8px; text-transform: uppercase; letter-spacing: 0.03em; }}
+            .desc-box {{ background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #2563eb; border-radius: 8px; padding: 14px 16px; font-size: 14px; line-height: 1.6; color: #0f172a; white-space: pre-wrap; }}
+            .footer {{ background-color: #f8fafc; padding: 16px 24px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h1>New Help &amp; Support Query</h1>
+                <p>Submitted via Interview Vault Help &amp; Support</p>
+            </div>
+            <div class="content">
+                <table class="details-table">
+                    <tr>
+                        <td class="details-label">User Name</td>
+                        <td><strong>{safe_name}</strong> ({safe_email})</td>
+                    </tr>
+                    <tr>
+                        <td class="details-label">Query</td>
+                        <td>{safe_query}</td>
+                    </tr>
+                    <tr>
+                        <td class="details-label">Query Sent Time</td>
+                        <td>{safe_time}</td>
+                    </tr>
+                </table>
+                <p class="desc-label">Description</p>
+                <div class="desc-box">{safe_description}</div>
+            </div>
+            <div class="footer">
+                <p>Reply directly to this email to respond to {safe_name} ({safe_email}).</p>
             </div>
         </div>
     </body>

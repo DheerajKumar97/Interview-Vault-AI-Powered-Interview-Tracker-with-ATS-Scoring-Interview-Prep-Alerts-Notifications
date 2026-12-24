@@ -297,6 +297,59 @@ class TestEmailAlertsToggleEnforcement(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Email alerts", res.json()["detail"])
         mock_send.assert_not_awaited()
 
+    async def test_support_email_requires_auth(self):
+        async with _make_email_client() as client:
+            res = await client.post(
+                "/api/send-support-email",
+                json={"query": "Need help", "description": "Details here"},
+            )
+        self.assertEqual(res.status_code, 401)
+
+    async def test_support_email_forwards_to_support_inbox_with_required_fields(self):
+        mock_send = AsyncMock(
+            return_value={"success": True, "messageId": "<sup-1>", "provider": "gmail_smtp"}
+        )
+        with (
+            patch.object(
+                email_router,
+                "require_authenticated_user",
+                return_value=("u-123", "dheeraj@example.com", "tok-123"),
+            ),
+            patch.object(email_router, "send_email_via_brevo", mock_send),
+        ):
+            async with _make_email_client() as client:
+                res = await client.post(
+                    "/api/send-support-email",
+                    headers={"Authorization": "Bearer tok-123"},
+                    json={
+                        "userName": "Dheeraj Kumar",
+                        "userEmail": "dheeraj@example.com",
+                        "query": "Restore button issue",
+                        "description": "Line 1\nLine 2 <script>alert(1)</script>",
+                        "sentTime": "Dec 24, 2026, 10:01:00 AM (Asia/Kolkata)",
+                    },
+                )
+
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["to"], "interviewvault.2026@gmail.com")
+
+        mock_send.assert_awaited_once()
+        kwargs = mock_send.await_args.kwargs
+        self.assertEqual(kwargs["to_email"], "interviewvault.2026@gmail.com")
+        self.assertEqual(kwargs["reply_to_email"], "dheeraj@example.com")
+        self.assertEqual(kwargs["reply_to_name"], "Dheeraj Kumar")
+        html_body = kwargs["html_content"]
+        self.assertIn("User Name", html_body)
+        self.assertIn("Dheeraj Kumar", html_body)
+        self.assertIn("Query", html_body)
+        self.assertIn("Restore button issue", html_body)
+        self.assertIn("Description", html_body)
+        self.assertIn("Line 1<br>Line 2 &lt;script&gt;alert(1)&lt;/script&gt;", html_body)
+        self.assertIn("Query Sent Time", html_body)
+        self.assertIn("Dec 24, 2026, 10:01:00 AM (Asia/Kolkata)", html_body)
+
 
 if __name__ == "__main__":
     unittest.main()

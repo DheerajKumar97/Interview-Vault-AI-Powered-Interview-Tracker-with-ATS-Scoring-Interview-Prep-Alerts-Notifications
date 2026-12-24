@@ -17,6 +17,14 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { API_BASE_URL } from "../config/api";
+import {
+  APPLICATIONS_UPDATED_EVENT,
+  DASHBOARD_UPDATED_EVENT,
+  DashboardCustomizationConfig,
+  EMPTY_DASHBOARD_CONFIG,
+  loadDashboardConfig,
+  saveDashboardConfig,
+} from "@/utils/dashboardConfig";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import Header from "@/components/Header";
@@ -64,6 +72,8 @@ import {
   AreaChart,
   BarChart,
   Bar,
+  Line,
+  LineChart,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -220,6 +230,8 @@ const Dashboard = () => {
   const navigate = useNavigate();
   const [allApplications, setAllApplications] = useState<ApplicationRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [dashboardConfig, setDashboardConfig] = useState<DashboardCustomizationConfig>(EMPTY_DASHBOARD_CONFIG);
 
   // Filter states
   const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
@@ -240,7 +252,33 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchAllApplications();
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      const uid = user?.id || null;
+      setCurrentUserId(uid);
+      if (uid) {
+        setDashboardConfig(loadDashboardConfig(uid));
+      }
+    });
   }, []);
+
+  useEffect(() => {
+    const handleAppsUpdated = () => {
+      fetchAllApplications();
+    };
+    const handleDashboardUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent).detail;
+      const uid = detail?.userId || currentUserId;
+      if (uid) {
+        setDashboardConfig(loadDashboardConfig(uid));
+      }
+    };
+    window.addEventListener(APPLICATIONS_UPDATED_EVENT, handleAppsUpdated);
+    window.addEventListener(DASHBOARD_UPDATED_EVENT, handleDashboardUpdated);
+    return () => {
+      window.removeEventListener(APPLICATIONS_UPDATED_EVENT, handleAppsUpdated);
+      window.removeEventListener(DASHBOARD_UPDATED_EVENT, handleDashboardUpdated);
+    };
+  }, [currentUserId]);
 
   const fetchAllApplications = async () => {
     setLoading(true);
@@ -399,6 +437,88 @@ const Dashboard = () => {
     setSelectedRoles([]);
     setSelectedLocations([]);
   };
+
+  // Apply filter updates dispatched by the CRUD Agent
+  useEffect(() => {
+    const pending = dashboardConfig.pendingFilters;
+    if (!pending) return;
+    if (loading) return;
+
+    if (pending.reset) {
+      handleResetFilters();
+    } else {
+      if (Array.isArray(pending.companies)) {
+        const matchedValues = filterOptions.companyOptions
+          .filter((opt) =>
+            pending.companies!.some(
+              (needle) =>
+                opt.label.toLowerCase().includes(needle.toLowerCase()) ||
+                opt.value.toLowerCase() === needle.toLowerCase()
+            )
+          )
+          .map((opt) => opt.value);
+        setSelectedCompanies(matchedValues);
+      }
+      if (Array.isArray(pending.industries)) {
+        const matched = filterOptions.industryOptions
+          .filter((opt) =>
+            pending.industries!.some((needle) =>
+              opt.label.toLowerCase().includes(needle.toLowerCase())
+            )
+          )
+          .map((opt) => opt.value);
+        setSelectedIndustries(matched);
+      }
+      if (Array.isArray(pending.roles)) {
+        const matched = filterOptions.roleOptions
+          .filter((opt) =>
+            pending.roles!.some((needle) =>
+              opt.label.toLowerCase().includes(needle.toLowerCase())
+            )
+          )
+          .map((opt) => opt.value);
+        setSelectedRoles(matched);
+      }
+      if (Array.isArray(pending.locations)) {
+        const matched = filterOptions.locationOptions
+          .filter((opt) =>
+            pending.locations!.some((needle) =>
+              opt.label.toLowerCase().includes(needle.toLowerCase())
+            )
+          )
+          .map((opt) => opt.value);
+        setSelectedLocations(matched);
+      }
+      if (pending.datePreset) {
+        setDatePreset(pending.datePreset);
+      }
+      if (typeof pending.customStartDate === "string") {
+        setCustomStartDate(pending.customStartDate);
+      }
+      if (typeof pending.customEndDate === "string") {
+        setCustomEndDate(pending.customEndDate);
+      }
+    }
+
+    if (currentUserId) {
+      const cleared: DashboardCustomizationConfig = {
+        ...dashboardConfig,
+        pendingFilters: null,
+      };
+      setDashboardConfig(cleared);
+      saveDashboardConfig(currentUserId, cleared);
+    }
+  }, [dashboardConfig, loading, filterOptions, currentUserId]);
+
+  const isVisible = (elementId: string) => !dashboardConfig.hiddenElements.includes(elementId);
+  const getTitle = (elementId: string, fallback: string) =>
+    dashboardConfig.titleOverrides[elementId]?.title || fallback;
+  const getSubtitle = (elementId: string, fallback: string) =>
+    dashboardConfig.titleOverrides[elementId]?.subtitle || fallback;
+  const getChartColor = (elementId: string, fallback: string) =>
+    dashboardConfig.chartColors[elementId] || fallback;
+  const getChartType = (elementId: string, fallback: "bar" | "area" | "line") =>
+    dashboardConfig.chartTypes[elementId] || fallback;
 
   // Filtered applications (instant client-side recomputation)
   const filteredApplications = useMemo(() => {
@@ -1235,9 +1355,11 @@ const Dashboard = () => {
           ) : (
             <div className="flex-1 min-h-0 flex flex-col gap-2.5">
               {/* Row 4: 8 Compact Horizontal KPI Cards */}
+              {isVisible("row_kpi_cards") && (
               <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5 shrink-0">
+                {isVisible("kpi_total_applications") && (
                 <KpiCard
-                  title="Total Applications"
+                  title={getTitle("kpi_total_applications", "Total Applications")}
                   value={computed.totalApplications}
                   icon={FileText}
                   iconContainerClassName="bg-blue-100/80"
@@ -1259,8 +1381,10 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(companyNames.join(","))}`);
                   }}
                 />
+                )}
+                {isVisible("kpi_hr_screening") && (
                 <KpiCard
-                  title="HR Screening Done"
+                  title={getTitle("kpi_hr_screening", "HR Screening Done")}
                   value={hrCount}
                   icon={Users}
                   iconContainerClassName="bg-indigo-100/80"
@@ -1283,8 +1407,10 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
+                )}
+                {isVisible("kpi_shortlisted") && (
                 <KpiCard
-                  title="Shortlisted"
+                  title={getTitle("kpi_shortlisted", "Shortlisted")}
                   value={shortlistedCount}
                   icon={UserCheck}
                   iconContainerClassName="bg-purple-100/80"
@@ -1307,8 +1433,10 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
+                )}
+                {isVisible("kpi_interview_scheduled") && (
                 <KpiCard
-                  title="Interviews Scheduled"
+                  title={getTitle("kpi_interview_scheduled", "Interviews Scheduled")}
                   value={scheduledCount}
                   icon={Calendar}
                   iconContainerClassName="bg-purple-100/80"
@@ -1331,8 +1459,10 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
+                )}
+                {isVisible("kpi_interview_rescheduled") && (
                 <KpiCard
-                  title="Interview Rescheduled"
+                  title={getTitle("kpi_interview_rescheduled", "Interview Rescheduled")}
                   value={rescheduledCount}
                   icon={RotateCcw}
                   iconContainerClassName="bg-purple-100/80"
@@ -1355,8 +1485,10 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
+                )}
+                {isVisible("kpi_selected") && (
                 <KpiCard
-                  title="Selected"
+                  title={getTitle("kpi_selected", "Selected")}
                   value={selectedCount}
                   icon={CheckCircle2}
                   cardClassName="bg-gradient-to-br from-emerald-50/90 to-green-50/70 border-green-200/70"
@@ -1380,8 +1512,10 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
+                )}
+                {isVisible("kpi_offers") && (
                 <KpiCard
-                  title="Offers"
+                  title={getTitle("kpi_offers", "Offers")}
                   value={offerCount}
                   icon={Gift}
                   cardClassName="bg-gradient-to-br from-emerald-50/90 to-green-50/70 border-green-200/70"
@@ -1405,8 +1539,10 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
+                )}
+                {isVisible("kpi_rejected") && (
                 <KpiCard
-                  title="Rejected"
+                  title={getTitle("kpi_rejected", "Rejected")}
                   value={rejectedCount}
                   icon={XCircle}
                   cardClassName="bg-gradient-to-br from-rose-50/90 to-red-50/70 border-red-200/70"
@@ -1430,12 +1566,15 @@ const Dashboard = () => {
                     navigate(`/applications?companies=${encodeURIComponent(names.join(","))}`);
                   }}
                 />
+                )}
               </div>
+              )}
 
               {/* Row 5: Unified 6-Segment Conversion Rate Bar */}
+              {isVisible("row_conversion_rates") && (
               <UiTooltipProvider>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 rounded-xl overflow-hidden border border-gray-200/80 bg-white/95 shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-gray-200/60 shrink-0">
-                  {conversionItems.map((kpi) => {
+                  {conversionItems.filter((kpi) => isVisible(kpi.metricKey)).map((kpi) => {
                     const ItemIcon = kpi.icon;
                     return (
                       <UiTooltip key={kpi.metricKey} delayDuration={150}>
@@ -1450,7 +1589,7 @@ const Dashboard = () => {
                             </div>
                             <div className="text-left leading-tight">
                               <p className={`text-[11px] font-semibold ${kpi.labelClass}`}>
-                                {kpi.title}
+                                {getTitle(kpi.metricKey, kpi.title)}
                               </p>
                               <p className={`text-lg font-bold leading-snug ${kpi.valueClass}`}>
                                 {kpi.rate.toFixed(1)}%
@@ -1500,20 +1639,22 @@ const Dashboard = () => {
                   })}
                 </div>
               </UiTooltipProvider>
+              )}
 
               {/* Row 6: 3-Column Charts Row */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 xl:flex-[1.08] xl:min-h-0">
                 {/* Application Funnel Pipeline */}
+                {isVisible("chart_funnel") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[270px] xl:h-full xl:min-h-[220px]">
                   <CardHeader className="px-3.5 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-2">
                       <Filter className="h-4 w-4 text-indigo-600 shrink-0" />
                       <div>
                         <CardTitle className="text-sm font-bold text-slate-900 leading-tight">
-                          Application Funnel Pipeline
+                          {getTitle("chart_funnel", "Application Funnel Pipeline")}
                         </CardTitle>
                         <p className="text-[10px] text-slate-500">
-                          Stage-wise application flow and conversion
+                          {getSubtitle("chart_funnel", "Stage-wise application flow and conversion")}
                         </p>
                       </div>
                     </div>
@@ -1663,7 +1804,7 @@ const Dashboard = () => {
                                 fill = "url(#funnelGreen)";
                               else if (entry.name === "Rejected") fill = "url(#funnelRed)";
                               else if (entry.name === "Ghosted") fill = "#6B7280";
-                              return <Cell key={`funnel-${index}`} fill={fill} />;
+                              return <Cell key={`funnel-${index}`} fill={dashboardConfig.chartColors.chart_funnel || fill} />;
                             })}
                             <LabelList
                               dataKey="displayLabel"
@@ -1676,14 +1817,16 @@ const Dashboard = () => {
                     )}
                   </CardContent>
                 </Card>
+                )}
 
                 {/* Status Distribution */}
+                {isVisible("chart_status_distribution") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[270px] xl:h-full xl:min-h-[220px]">
                   <CardHeader className="px-3.5 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-2">
                       <CheckCircle2 className="h-4 w-4 text-purple-600 shrink-0" />
                       <CardTitle className="text-sm font-bold text-slate-900 leading-tight">
-                        Status Distribution
+                        {getTitle("chart_status_distribution", "Status Distribution")}
                       </CardTitle>
                     </div>
                   </CardHeader>
@@ -1841,17 +1984,21 @@ const Dashboard = () => {
                     )}
                   </CardContent>
                 </Card>
+                )}
 
                 {/* Application Timeline */}
+                {isVisible("chart_timeline") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[270px] xl:h-full xl:min-h-[220px]">
                   <CardHeader className="px-3.5 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-2">
                       <TrendingUp className="h-4 w-4 text-indigo-600 shrink-0" />
                       <div>
                         <CardTitle className="text-sm font-bold text-slate-900 leading-tight">
-                          Application Timeline
+                          {getTitle("chart_timeline", "Application Timeline")}
                         </CardTitle>
-                        <p className="text-[10px] text-slate-500">Monthly application trend</p>
+                        <p className="text-[10px] text-slate-500">
+                          {getSubtitle("chart_timeline", "Monthly application trend")}
+                        </p>
                       </div>
                     </div>
                   </CardHeader>
@@ -1862,14 +2009,47 @@ const Dashboard = () => {
                       </div>
                     ) : (
                       <ResponsiveContainer width="100%" height="100%">
+                        {getChartType("chart_timeline", "area") === "bar" ? (
+                          <BarChart
+                            data={computed.timelineData}
+                            margin={{ top: 18, right: 14, left: -18, bottom: 0 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                            <XAxis dataKey="month" tick={{ fontSize: 10, fill: "#64748B" }} />
+                            <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#64748B" }} />
+                            <Tooltip />
+                            <Bar dataKey="count" fill={getChartColor("chart_timeline", "#2563EB")} radius={[6, 6, 0, 0]}>
+                              <LabelList dataKey="count" position="top" style={{ fontSize: 10, fill: "#1E3A8A", fontWeight: 700 }} />
+                            </Bar>
+                          </BarChart>
+                        ) : getChartType("chart_timeline", "area") === "line" ? (
+                          <LineChart
+                            data={computed.timelineData}
+                            margin={{ top: 18, right: 14, left: -18, bottom: 0 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                            <XAxis dataKey="month" tick={{ fontSize: 10, fill: "#64748B" }} />
+                            <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "#64748B" }} />
+                            <Tooltip />
+                            <Line
+                              type="monotone"
+                              dataKey="count"
+                              stroke={getChartColor("chart_timeline", "#2563EB")}
+                              strokeWidth={2.5}
+                              dot={{ fill: getChartColor("chart_timeline", "#2563EB"), r: 4, stroke: "#FFFFFF", strokeWidth: 1.5 }}
+                            >
+                              <LabelList dataKey="count" position="top" offset={8} style={{ fontSize: 10, fill: "#1E3A8A", fontWeight: 700 }} />
+                            </Line>
+                          </LineChart>
+                        ) : (
                         <AreaChart
                           data={computed.timelineData}
                           margin={{ top: 18, right: 14, left: -18, bottom: 0 }}
                         >
                           <defs>
                             <linearGradient id="timelineFill" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#2563EB" stopOpacity={0.28} />
-                              <stop offset="95%" stopColor="#2563EB" stopOpacity={0.02} />
+                              <stop offset="5%" stopColor={getChartColor("chart_timeline", "#2563EB")} stopOpacity={0.28} />
+                              <stop offset="95%" stopColor={getChartColor("chart_timeline", "#2563EB")} stopOpacity={0.02} />
                             </linearGradient>
                           </defs>
                           <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
@@ -1920,10 +2100,10 @@ const Dashboard = () => {
                           <Area
                             type="monotone"
                             dataKey="count"
-                            stroke="#2563EB"
+                            stroke={getChartColor("chart_timeline", "#2563EB")}
                             strokeWidth={2.5}
                             fill="url(#timelineFill)"
-                            dot={{ fill: "#2563EB", r: 4, stroke: "#FFFFFF", strokeWidth: 1.5 }}
+                            dot={{ fill: getChartColor("chart_timeline", "#2563EB"), r: 4, stroke: "#FFFFFF", strokeWidth: 1.5 }}
                             activeDot={{ r: 5.5, fill: "#7C3AED" }}
                           >
                             <LabelList
@@ -1934,24 +2114,29 @@ const Dashboard = () => {
                             />
                           </Area>
                         </AreaChart>
+                        )}
                       </ResponsiveContainer>
                     )}
                   </CardContent>
                 </Card>
+                )}
               </div>
 
               {/* Row 7: 5-Column Bottom Analytics Row */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 xl:flex-1 xl:min-h-0">
                 {/* 1. Company Summary */}
+                {isVisible("chart_company_summary") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
                   <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-1.5">
                       <Building2 className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
                       <div>
                         <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
-                          Company Summary
+                          {getTitle("chart_company_summary", "Company Summary")}
                         </CardTitle>
-                        <p className="text-[10px] text-slate-500">Applications by company</p>
+                        <p className="text-[10px] text-slate-500">
+                          {getSubtitle("chart_company_summary", "Applications by company")}
+                        </p>
                       </div>
                     </div>
                   </CardHeader>
@@ -2026,18 +2211,20 @@ const Dashboard = () => {
                     </UiTooltipProvider>
                   </CardContent>
                 </Card>
+                )}
 
                 {/* 2. Success Rate by Industry */}
+                {isVisible("chart_industry_success") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
                   <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-1.5">
                       <BarChart3 className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
                       <div>
                         <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
-                          Success Rate by Industry
+                          {getTitle("chart_industry_success", "Success Rate by Industry")}
                         </CardTitle>
                         <p className="text-[10px] text-slate-500">
-                          Offer/Selection success rate by industry
+                          {getSubtitle("chart_industry_success", "Offer/Selection success rate by industry")}
                         </p>
                       </div>
                     </div>
@@ -2113,7 +2300,7 @@ const Dashboard = () => {
                           />
                           <Bar
                             dataKey="offer_rate"
-                            fill="#16A34A"
+                            fill={getChartColor("chart_industry_success", "#16A34A")}
                             radius={[0, 6, 6, 0]}
                             barSize={16}
                             name="Offer Rate %"
@@ -2130,17 +2317,21 @@ const Dashboard = () => {
                     )}
                   </CardContent>
                 </Card>
+                )}
 
                 {/* 3. Best Day to Apply */}
+                {isVisible("chart_best_day") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
                   <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
                       <div>
                         <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
-                          Best Day to Apply
+                          {getTitle("chart_best_day", "Best Day to Apply")}
                         </CardTitle>
-                        <p className="text-[10px] text-slate-500">Application count by day of week</p>
+                        <p className="text-[10px] text-slate-500">
+                          {getSubtitle("chart_best_day", "Application count by day of week")}
+                        </p>
                       </div>
                     </div>
                   </CardHeader>
@@ -2151,6 +2342,44 @@ const Dashboard = () => {
                       </div>
                     ) : (
                       <ResponsiveContainer width="100%" height="100%">
+                        {getChartType("chart_best_day", "bar") === "line" ? (
+                          <LineChart
+                            data={computed.byDayOfWeek}
+                            margin={{ top: 16, right: 6, left: -24, bottom: 0 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                            <XAxis dataKey="shortDay" tick={{ fontSize: 10, fill: "#334155" }} />
+                            <YAxis allowDecimals={false} tick={{ fontSize: 9, fill: "#64748B" }} />
+                            <Tooltip />
+                            <Line
+                              type="monotone"
+                              dataKey="applications"
+                              stroke={getChartColor("chart_best_day", "#2563EB")}
+                              strokeWidth={2.5}
+                            >
+                              <LabelList dataKey="applications" position="top" style={{ fontSize: 10, fill: "#1E293B", fontWeight: 700 }} />
+                            </Line>
+                          </LineChart>
+                        ) : getChartType("chart_best_day", "bar") === "area" ? (
+                          <AreaChart
+                            data={computed.byDayOfWeek}
+                            margin={{ top: 16, right: 6, left: -24, bottom: 0 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" vertical={false} />
+                            <XAxis dataKey="shortDay" tick={{ fontSize: 10, fill: "#334155" }} />
+                            <YAxis allowDecimals={false} tick={{ fontSize: 9, fill: "#64748B" }} />
+                            <Tooltip />
+                            <Area
+                              type="monotone"
+                              dataKey="applications"
+                              stroke={getChartColor("chart_best_day", "#2563EB")}
+                              fill={getChartColor("chart_best_day", "#2563EB")}
+                              fillOpacity={0.2}
+                            >
+                              <LabelList dataKey="applications" position="top" style={{ fontSize: 10, fill: "#1E293B", fontWeight: 700 }} />
+                            </Area>
+                          </AreaChart>
+                        ) : (
                         <BarChart
                           data={computed.byDayOfWeek}
                           margin={{ top: 16, right: 6, left: -24, bottom: 0 }}
@@ -2200,7 +2429,7 @@ const Dashboard = () => {
                           />
                           <Bar
                             dataKey="applications"
-                            fill="#2563EB"
+                            fill={getChartColor("chart_best_day", "#2563EB")}
                             radius={[6, 6, 0, 0]}
                             name="Applications"
                           >
@@ -2211,18 +2440,21 @@ const Dashboard = () => {
                             />
                           </Bar>
                         </BarChart>
+                        )}
                       </ResponsiveContainer>
                     )}
                   </CardContent>
                 </Card>
+                )}
 
                 {/* 4. Success by Company Size */}
+                {isVisible("chart_company_size") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
                   <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-1.5">
                       <Layers className="h-3.5 w-3.5 text-purple-600 shrink-0" />
                       <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
-                        Success by Company Size
+                        {getTitle("chart_company_size", "Success by Company Size")}
                       </CardTitle>
                     </div>
                   </CardHeader>
@@ -2297,7 +2529,7 @@ const Dashboard = () => {
                           />
                           <Bar
                             dataKey="interview_rate"
-                            fill="#9333EA"
+                            fill={getChartColor("chart_company_size", "#9333EA")}
                             radius={[6, 6, 0, 0]}
                             name="Interview Rate %"
                           >
@@ -2313,14 +2545,16 @@ const Dashboard = () => {
                     )}
                   </CardContent>
                 </Card>
+                )}
 
                 {/* 5. ATS Score vs. Success */}
+                {isVisible("chart_ats_score") && (
                 <Card className="glass-card border border-gray-200/75 bg-white/95 shadow-sm rounded-xl relative hover:z-40 focus-within:z-40 overflow-visible flex flex-col h-[260px] xl:h-full xl:min-h-[210px]">
                   <CardHeader className="px-3 pt-2.5 pb-1 shrink-0">
                     <div className="flex items-center gap-1.5">
                       <Target className="h-3.5 w-3.5 text-purple-600 shrink-0" />
                       <CardTitle className="text-xs font-bold text-slate-900 leading-tight">
-                        ATS Score vs. Success
+                        {getTitle("chart_ats_score", "ATS Score vs. Success")}
                       </CardTitle>
                     </div>
                   </CardHeader>
@@ -2394,7 +2628,7 @@ const Dashboard = () => {
                           />
                           <Bar
                             dataKey="interview_rate"
-                            fill="#2563EB"
+                            fill={getChartColor("chart_ats_score", "#2563EB")}
                             radius={[5, 5, 0, 0]}
                             name="Interview %"
                           >
@@ -2423,6 +2657,7 @@ const Dashboard = () => {
                     )}
                   </CardContent>
                 </Card>
+                )}
               </div>
             </div>
           )}

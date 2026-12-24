@@ -5,13 +5,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Card } from "@/components/ui/card";
-import { Upload, Download, Trash2, Plus, Filter, BarChart3, Calculator } from "lucide-react";
+import { Upload, Download, Trash2, Plus, Filter, BarChart3, Calculator, RotateCcw } from "lucide-react";
 import * as XLSX from "xlsx";
 import Header from "@/components/Header";
 import { StatusBadge } from "@/components/StatusBadge";
+import { RestoreRecordsDialog, RestoredRecordSummary } from "@/components/RestoreRecordsDialog";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useProfileMenu } from "@/contexts/ProfileMenuContext";
 import { MultiSelect } from "@/components/ui/multi-select";
+import { API_BASE_URL } from "@/config/api";
+import {
+  APPLICATIONS_FILTER_UPDATED_EVENT,
+  APPLICATIONS_UPDATED_EVENT,
+  ApplicationsFilterPatch,
+  consumePendingApplicationsFilterPatch,
+} from "@/utils/dashboardConfig";
 import { toast } from "sonner";
 import { findMatchingCompany } from "@/utils/companyMatching";
 import {
@@ -49,10 +57,20 @@ const Applications = () => {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [editStatusId, setEditStatusId] = useState<string | null>(null);
   const [newStatus, setNewStatus] = useState<string>("");
+  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
 
   useEffect(() => {
     fetchApplications();
     fetchCompanies();
+  }, []);
+
+  useEffect(() => {
+    const handleExternalRefresh = () => {
+      fetchApplications();
+      fetchCompanies();
+    };
+    window.addEventListener(APPLICATIONS_UPDATED_EVENT, handleExternalRefresh);
+    return () => window.removeEventListener(APPLICATIONS_UPDATED_EVENT, handleExternalRefresh);
   }, []);
 
   useEffect(() => {
@@ -63,6 +81,58 @@ const Applications = () => {
       setFilterCompany(companyList);
     }
   }, [searchParams]);
+
+  const applyExternalFilterPatch = (patch: ApplicationsFilterPatch) => {
+    if (patch.operation === "clear_filters") {
+      setFilterCompany([]);
+      setFilterStatus([]);
+      setSearchParams({});
+      return;
+    }
+
+    if (patch.operation === "set_filters") {
+      if (Array.isArray(patch.statuses)) {
+        setFilterStatus(patch.statuses);
+      }
+      if (Array.isArray(patch.companies)) {
+        const knownNames = Array.from(
+          new Set([
+            ...companies.map((c) => c.name),
+            ...applications.map((a) => a.companies?.name).filter(Boolean) as string[],
+          ])
+        );
+        const resolvedCompanies = patch.companies.map((needle) => {
+          const match = knownNames.find(
+            (name) => name.toLowerCase() === needle.toLowerCase()
+          ) || knownNames.find(
+            (name) => name.toLowerCase().includes(needle.toLowerCase())
+          );
+          return match || needle;
+        });
+        setFilterCompany(Array.from(new Set(resolvedCompanies)));
+      }
+    }
+  };
+
+  useEffect(() => {
+    const handleFilterEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<ApplicationsFilterPatch>).detail;
+      if (detail) {
+        applyExternalFilterPatch(detail);
+        consumePendingApplicationsFilterPatch();
+      }
+    };
+    window.addEventListener(APPLICATIONS_FILTER_UPDATED_EVENT, handleFilterEvent);
+    return () => window.removeEventListener(APPLICATIONS_FILTER_UPDATED_EVENT, handleFilterEvent);
+  }, [companies, applications]);
+
+  useEffect(() => {
+    if (loading) return;
+    const pending = consumePendingApplicationsFilterPatch();
+    if (pending) {
+      applyExternalFilterPatch(pending);
+    }
+  }, [loading, companies, applications]);
 
   const fetchApplications = async () => {
     try {
@@ -129,32 +199,39 @@ const Applications = () => {
     if (!deleteId) return;
 
     try {
-      // Delete dependent status_history records first to avoid FK constraint (23503)
-      const { error: historyError } = await supabase
-        .from("status_history")
-        .delete()
-        .eq("application_id", deleteId);
-
-      if (historyError) {
-        console.warn("Warning clearing status_history before delete:", historyError);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        toast.error(t("You must be logged in to delete applications"));
+        return;
       }
 
-      const { error } = await supabase
-        .from("applications")
-        .delete()
-        .eq("id", deleteId);
+      // Unified Time Travel deletion: archives full record before removing from applications
+      const response = await fetch(`${API_BASE_URL}/time-travel/archive-and-delete`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          applicationIds: [deleteId],
+          source: "ui",
+        }),
+      });
 
-      if (error) throw error;
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.detail || payload?.message || t("Failed to delete application"));
+      }
 
       const deletedApp = applications.find((app) => app.id === deleteId);
       setApplications(applications.filter((app) => app.id !== deleteId));
       addNotification(
         "Application Deleted",
         deletedApp
-          ? `Deleted ${deletedApp.companies?.name || "application"} — ${deletedApp.job_title}.`
-          : "An application was deleted."
+          ? `Deleted ${deletedApp.companies?.name || "application"} — ${deletedApp.job_title}. Available in Restore Records for 90 days.`
+          : "An application was moved to Time Travel (restorable for 90 days)."
       );
-      toast.success(t("Application deleted successfully"));
+      toast.success(t("Application deleted successfully (restorable for 90 days)"));
     } catch (error: any) {
       toast.error(error?.message || t("Failed to delete application"));
       console.error(error);
@@ -465,7 +542,7 @@ const Applications = () => {
   };
 
   const handleClearAll = async () => {
-    if (!confirm("Are you sure you want to delete ALL applications? This action cannot be undone!")) {
+    if (!confirm("Are you sure you want to delete ALL applications? Deleted records will be preserved in Restore Records for 90 days.")) {
       return;
     }
 
@@ -473,33 +550,60 @@ const Applications = () => {
       const appIds = applications.map((app) => app.id).filter(Boolean);
       if (appIds.length === 0) return;
 
-      // Delete dependent status_history records first to avoid FK constraint (23503)
-      const { error: historyError } = await supabase
-        .from("status_history")
-        .delete()
-        .in("application_id", appIds);
-
-      if (historyError) {
-        console.warn("Warning clearing status_history before clear all:", historyError);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        toast.error(t("You must be logged in to delete applications"));
+        return;
       }
 
-      const { error } = await supabase
-        .from("applications")
-        .delete()
-        .in("id", appIds);
+      // Unified Time Travel deletion: archives all records before removing from applications
+      const response = await fetch(`${API_BASE_URL}/time-travel/archive-and-delete`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          applicationIds: appIds,
+          source: "ui",
+        }),
+      });
 
-      if (error) throw error;
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.detail || payload?.message || t("Failed to clear applications"));
+      }
 
       addNotification(
         "All Applications Cleared",
-        `Removed ${appIds.length} application${appIds.length === 1 ? "" : "s"} from your tracker.`
+        `Removed ${appIds.length} application${appIds.length === 1 ? "" : "s"} from your tracker. Available in Restore Records for 90 days.`
       );
-      toast.success(t("All applications cleared successfully!"));
+      toast.success(t("All applications cleared successfully (restorable for 90 days)!"));
       fetchApplications();
     } catch (error: any) {
       toast.error(error?.message || t("Failed to clear applications"));
       console.error(error);
     }
+  };
+
+  const handleRecordsRestored = (
+    restoredCount: number,
+    restoredRecords: RestoredRecordSummary[]
+  ) => {
+    const names = restoredRecords
+      .slice(0, 3)
+      .map((r) => `${r.company_name} — ${r.job_title}`)
+      .join(", ");
+    const suffix = restoredRecords.length > 3 ? ` +${restoredRecords.length - 3} more` : "";
+    addNotification(
+      "Applications Restored",
+      `Restored ${restoredCount} application${restoredCount === 1 ? "" : "s"}${names ? `: ${names}${suffix}` : ""}.`
+    );
+    toast.success(
+      `${t("Restored")} ${restoredCount} ${restoredCount === 1 ? t("record") : t("records")} ${t("successfully!")}`
+    );
+    fetchApplications();
+    fetchCompanies();
   };
 
   const filteredApplications = applications.filter((app) => {
@@ -604,6 +708,15 @@ const Applications = () => {
               <Filter className="h-4 w-4 mr-2" />
               {t("Clear Filter")}
             </Button>
+
+            <Button
+              variant="outline"
+              onClick={() => setRestoreDialogOpen(true)}
+              className="md:ml-auto glass-card border-purple-200 bg-white/90 text-purple-700 hover:bg-purple-50 hover:border-purple-300 font-medium shadow-sm"
+            >
+              <RotateCcw className="h-4 w-4 mr-2" />
+              {t("Restore Records")}
+            </Button>
           </div>
         </Card>
 
@@ -701,7 +814,7 @@ const Applications = () => {
           <AlertDialogHeader>
             <AlertDialogTitle>{t("Are you sure?")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("This action cannot be undone. This will permanently delete the application.")}
+              {t("This application will be moved to Time Travel and can be restored from Restore Records for up to 90 days.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -712,6 +825,12 @@ const Applications = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <RestoreRecordsDialog
+        open={restoreDialogOpen}
+        onOpenChange={setRestoreDialogOpen}
+        onRestored={handleRecordsRestored}
+      />
     </div >
   );
 };

@@ -75,6 +75,8 @@ export interface ProfileMenuStrings {
   currentPlanLabel: string;
   perMonth: string;
   switchPlan: string;
+  getPlanPrefix: string;
+  popularBadge: string;
   selectedPlan: string;
   planSwitched: string;
   invoices: string;
@@ -85,6 +87,12 @@ export interface ProfileMenuStrings {
   planFreeDesc: string;
   planProDesc: string;
   planEnterpriseDesc: string;
+  planFreeIncludesLabel: string;
+  planProIncludesLabel: string;
+  planEnterpriseIncludesLabel: string;
+  planFreeFeatures: string[];
+  planProFeatures: string[];
+  planEnterpriseFeatures: string[];
   // Switch account
   switchAccountDesc: string;
   addNewAccount: string;
@@ -198,14 +206,44 @@ export const PROFILE_TRANSLATIONS: Record<SupportedLang, ProfileMenuStrings> = {
     switchPlan: 'Switch to plan',
     selectedPlan: 'Current',
     planSwitched: 'Switched plan to',
+    getPlanPrefix: 'Get',
+    popularBadge: 'Most Popular',
     invoices: 'Payment Transactions',
     noTransactions: 'No payment transactions yet. You are on the Free plan.',
     tableNotReady: 'Run supabase/migrations/20261223_create_payment_transactions.sql in Supabase SQL Editor to enable transaction logging.',
     download: 'Download',
     invoiceDownloaded: 'Downloaded invoice',
-    planFreeDesc: 'Track up to 25 applications and basic analytics.',
-    planProDesc: 'Unlimited applications, AI KPI insights & interview prep.',
-    planEnterpriseDesc: 'Priority support, team workspace & custom reports.',
+    planFreeDesc: 'Everything you need to start organizing your job search.',
+    planProDesc: 'AI-powered preparation, live insights, and smart automation.',
+    planEnterpriseDesc: 'Maximum AI reliability, custom BI control, and priority care.',
+    planFreeIncludesLabel: 'Plan includes:',
+    planProIncludesLabel: 'Everything in Free and:',
+    planEnterpriseIncludesLabel: 'Everything in Pro and:',
+    planFreeFeatures: [
+      'Track up to 25 job applications & status history',
+      '350+ pre-filled company & HR contact directory',
+      'Interactive BI Dashboard & stage conversion funnel',
+      'PDF resume import & baseline ATS compatibility check',
+      'One-click Excel / CSV application import & export',
+      'Standard email alerts & profile customization',
+    ],
+    planProFeatures: [
+      'Unlimited job applications & interview round tracking',
+      'AI Resume Skill Match Analysis & ATS Score Checker',
+      '20 tailored AI Interview Q&As & custom Project Ideas',
+      'Real-time AI KPI hover formulas & multi-select BI filters',
+      'AI Career Chatbot with CRUD Agent & live Web Agent',
+      '90-day Time Travel recovery with 1-click record restore',
+      'Automated Daily, Weekly & Monthly email digests',
+    ],
+    planEnterpriseFeatures: [
+      'Multi-model OpenAI automatic fallback & priority speed',
+      'Natural-language BI Dashboard customization via CRUD Agent',
+      'Enterprise LLM guardrails & strict RLS tenant isolation',
+      'Instant multi-account switching & executive exports',
+      'Custom & Quarterly automated analytics digest schedules',
+      'Dedicated 24/7 priority career & technical support',
+    ],
     switchAccountDesc: 'Switch between saved accounts or add a new one.',
     addNewAccount: 'Add new account',
     addAccount: 'Add account',
@@ -313,14 +351,44 @@ export const PROFILE_TRANSLATIONS: Record<SupportedLang, ProfileMenuStrings> = {
     switchPlan: 'प्लान चुनें',
     selectedPlan: 'वर्तमान',
     planSwitched: 'प्लान बदला गया:',
+    getPlanPrefix: 'प्राप्त करें',
+    popularBadge: 'सबसे लोकप्रिय',
     invoices: 'भुगतान लेनदेन',
     noTransactions: 'अभी कोई भुगतान लेनदेन नहीं है। आप फ्री प्लान पर हैं।',
     tableNotReady: 'लेनदेन लॉगिंग सक्षम करने के लिए Supabase SQL Editor में 20261223_create_payment_transactions.sql चलाएं।',
     download: 'डाउनलोड',
     invoiceDownloaded: 'चालान डाउनलोड हुआ:',
-    planFreeDesc: '25 आवेदन और बुनियादी विश्लेषण ट्रैक करें।',
-    planProDesc: 'असीमित आवेदन, AI KPI अंतर्दृष्टि और इंटरव्यू तैयारी।',
-    planEnterpriseDesc: 'प्राथमिकता समर्थन, टीम वर्कस्पेस और कस्टम रिपोर्ट।',
+    planFreeDesc: 'अपनी नौकरी खोज शुरू करने और व्यवस्थित करने के लिए आवश्यक सब कुछ।',
+    planProDesc: 'AI-संचालित तैयारी, लाइव अंतर्दृष्टि और स्मार्ट ऑटोमेशन।',
+    planEnterpriseDesc: 'अधिकतम AI विश्वसनीयता, कस्टम BI नियंत्रण और प्राथमिकता सहायता।',
+    planFreeIncludesLabel: 'प्लान में शामिल है:',
+    planProIncludesLabel: 'Free की सभी सुविधाएँ और:',
+    planEnterpriseIncludesLabel: 'Pro की सभी सुविधाएँ और:',
+    planFreeFeatures: [
+      '25 नौकरी आवेदन और स्थिति इतिहास ट्रैक करें',
+      '350+ पूर्व-भरी कंपनी और HR संपर्क निर्देशिका',
+      'इंटरैक्टिव BI डैशबोर्ड और कन्वर्ज़न फ़नल',
+      'PDF रिज्यूमे इम्पोर्ट और बेसिक ATS जांच',
+      'वन-क्लिक Excel / CSV इम्पोर्ट और एक्सपोर्ट',
+      'मानक ईमेल अलर्ट और प्रोफ़ाइल कस्टमाइज़ेशन',
+    ],
+    planProFeatures: [
+      'असीमित आवेदन और इंटरव्यू राउंड ट्रैकिंग',
+      'AI रिज्यूमे स्किल मैच विश्लेषण और ATS स्कोर चेकर',
+      '20 व्यक्तिगत AI इंटरव्यू प्रश्नोत्तर और प्रोजेक्ट आइडिया',
+      'रियल-टाइम AI KPI फ़ॉर्मूला और मल्टी-सिलेक्ट BI फ़िल्टर',
+      'CRUD एजेंट और लाइव वेब एजेंट के साथ AI करियर चैटबॉट',
+      '90-दिन टाइम ट्रैवल रिकवरी और 1-क्लिक रिस्टोर',
+      'स्वचालित दैनिक, साप्ताहिक और मासिक ईमेल सारांश',
+    ],
+    planEnterpriseFeatures: [
+      'मल्टी-मॉडल OpenAI ऑटो फ़ॉलबैक और प्राथमिकता गति',
+      'CRUD एजेंट द्वारा प्राकृतिक भाषा में BI डैशबोर्ड कस्टमाइज़ेशन',
+      'एंटरप्राइज़ LLM गार्डरेल और सख्त RLS डेटा आइसोलेशन',
+      'त्वरित मल्टी-अकाउंट स्विचिंग और एग्ज़िक्यूटिव एक्सपोर्ट',
+      'कस्टम और त्रैमासिक स्वचालित डाइजेस्ट शेड्यूल',
+      'समर्पित 24/7 प्राथमिकता करियर और तकनीकी सहायता',
+    ],
     switchAccountDesc: 'सहेजे गए खातों के बीच स्विच करें या नया जोड़ें।',
     addNewAccount: 'नया खाता जोड़ें',
     addAccount: 'खाता जोड़ें',
@@ -428,14 +496,44 @@ export const PROFILE_TRANSLATIONS: Record<SupportedLang, ProfileMenuStrings> = {
     switchPlan: 'ಯೋಜನೆ ಬದಲಿಸಿ',
     selectedPlan: 'ಪ್ರಸ್ತುತ',
     planSwitched: 'ಯೋಜನೆ ಬದಲಾಯಿಸಲಾಗಿದೆ:',
+    getPlanPrefix: 'ಪಡೆಯಿರಿ',
+    popularBadge: 'ಹೆಚ್ಚು ಜನಪ್ರಿಯ',
     invoices: 'ಪಾವತಿ ವಹಿವಾಟುಗಳು',
     noTransactions: 'ಇನ್ನೂ ಯಾವುದೇ ಪಾವತಿ ವಹಿವಾಟುಗಳಿಲ್ಲ. ನೀವು ಉಚಿತ ಯೋಜನೆಯಲ್ಲಿದ್ದೀರಿ.',
     tableNotReady: 'ವಹಿವಾಟು ಲಾಗಿಂಗ್ ಸಕ್ರಿಯಗೊಳಿಸಲು Supabase SQL Editor ನಲ್ಲಿ 20261223_create_payment_transactions.sql ರನ್ ಮಾಡಿ.',
     download: 'ಡೌನ್‌ಲೋಡ್',
     invoiceDownloaded: 'ಇನ್‌ವಾಯ್ಸ್ ಡೌನ್‌ಲೋಡ್ ಆಗಿದೆ:',
-    planFreeDesc: '25 ಅರ್ಜಿಗಳು ಮತ್ತು ಮೂಲಭೂತ ವಿಶ್ಲೇಷಣೆ.',
-    planProDesc: 'ಅನಿಯಮಿತ ಅರ್ಜಿಗಳು, AI KPI ಒಳನೋಟಗಳು ಮತ್ತು ತಯಾರಿ.',
-    planEnterpriseDesc: 'ಆದ್ಯತಾ ಬೆಂಬಲ, ತಂಡದ ಕಾರ್ಯಸ್ಥಳ ಮತ್ತು ಕಸ್ಟಮ್ ವರದಿಗಳು.',
+    planFreeDesc: 'ನಿಮ್ಮ ಉದ್ಯೋಗ ಹುಡುಕಾಟವನ್ನು ವ್ಯವಸ್ಥಿತವಾಗಿ ಪ್ರಾರಂಭಿಸಲು ಬೇಕಾದ ಎಲ್ಲವೂ.',
+    planProDesc: 'AI ತಯಾರಿ, ಲೈವ್ ಒಳನೋಟಗಳು ಮತ್ತು ಸ್ಮಾರ್ಟ್ ಆಟೋಮೇಷನ್.',
+    planEnterpriseDesc: 'ಗರಿಷ್ಠ AI ವಿಶ್ವಾಸಾರ್ಹತೆ, ಕಸ್ಟಮ್ BI ನಿಯಂತ್ರಣ ಮತ್ತು ಆದ್ಯತಾ ಬೆಂಬಲ.',
+    planFreeIncludesLabel: 'ಯೋಜನೆಯಲ್ಲಿ ಒಳಗೊಂಡಿರುವುದು:',
+    planProIncludesLabel: 'Free ನಲ್ಲಿರುವ ಎಲ್ಲವೂ ಮತ್ತು:',
+    planEnterpriseIncludesLabel: 'Pro ನಲ್ಲಿರುವ ಎಲ್ಲವೂ ಮತ್ತು:',
+    planFreeFeatures: [
+      '25 ಉದ್ಯೋಗ ಅರ್ಜಿಗಳು ಮತ್ತು ಸ್ಥಿತಿ ಇತಿಹಾಸ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',
+      '350+ ಕಂಪನಿ ಮತ್ತು HR ಸಂಪರ್ಕ ಡೈರೆಕ್ಟರಿ',
+      'ಇಂಟರಾಕ್ಟಿವ್ BI ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ಮತ್ತು ಫನೆಲ್',
+      'PDF ರೆಸ್ಯೂಮೆ ಆಮದು ಮತ್ತು ಮೂಲಭೂತ ATS ಪರಿಶೀಲನೆ',
+      'ಒಂದು-ಕ್ಲಿಕ್ Excel / CSV ಆಮದು ಮತ್ತು ರಫ್ತು',
+      'ಸಾಮಾನ್ಯ ಇಮೇಲ್ ಎಚ್ಚರಿಕೆಗಳು ಮತ್ತು ಪ್ರೊಫೈಲ್ ಕಸ್ಟಮೈಸೇಶನ್',
+    ],
+    planProFeatures: [
+      'ಅನಿಯಮಿತ ಅರ್ಜಿಗಳು ಮತ್ತು ಸಂದರ್ಶನ ಸುತ್ತುಗಳ ಟ್ರ್ಯಾಕಿಂಗ್',
+      'AI ರೆಸ್ಯೂಮೆ ಸ್ಕಿಲ್ ಮ್ಯಾಚ್ ವಿಶ್ಲೇಷಣೆ ಮತ್ತು ATS ಸ್ಕೋರ್ ಚೆಕರ್',
+      '20 ವೈಯಕ್ತಿಕಗೊಳಿಸಿದ AI ಸಂದರ್ಶನ ಪ್ರಶ್ನೆಗಳು ಮತ್ತು ಪ್ರಾಜೆಕ್ಟ್ ಐಡಿಯಾಗಳು',
+      'ಲೈವ್ AI KPI ಸೂತ್ರಗಳು ಮತ್ತು ಮಲ್ಟಿ-ಸೆಲೆಕ್ಟ್ BI ಫಿಲ್ಟರ್‌ಗಳು',
+      'CRUD ಏಜೆಂಟ್ ಮತ್ತು ವೆಬ್ ಏಜೆಂಟ್‌ನೊಂದಿಗೆ AI ಚಾಟ್‌ಬಾಟ್',
+      '90-ದಿನಗಳ ಟೈಮ್ ಟ್ರಾವೆಲ್ ಮರುಸ್ಥಾಪನೆ',
+      'ಸ್ವಯಂಚಾಲಿತ ದೈನಂದಿನ, ವಾರದ ಮತ್ತು ಮಾಸಿಕ ಇಮೇಲ್ ಸಾರಾಂಶಗಳು',
+    ],
+    planEnterpriseFeatures: [
+      'ಮಲ್ಟಿ-ಮಾಡೆಲ್ OpenAI ಆಟೋ ಫಾಲ್‌ಬ್ಯಾಕ್ ಮತ್ತು ವೇಗ',
+      'CRUD ಏಜೆಂಟ್ ಮೂಲಕ BI ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ಕಸ್ಟಮೈಸೇಶನ್',
+      'ಎಂಟರ್‌ಪ್ರೈಸ್ LLM ಗಾರ್ಡ್‌ರೈಲ್‌ಗಳು ಮತ್ತು RLS ಡೇಟಾ ಭದ್ರತೆ',
+      'ತ್ವರಿತ ಮಲ್ಟಿ-ಅಕೌಂಟ್ ಸ್ವಿಚಿಂಗ್ ಮತ್ತು ವರದಿ ರಫ್ತು',
+      'ಕಸ್ಟಮ್ ಮತ್ತು ತ್ರೈಮಾಸಿಕ ಇಮೇಲ್ ಡೈಜೆಸ್ಟ್ ವೇಳಾಪಟ್ಟಿಗಳು',
+      'ಸಮರ್ಪಿತ 24/7 ಆದ್ಯತಾ ವೃತ್ತಿ ಮತ್ತು ತಾಂತ್ರಿಕ ಬೆಂಬಲ',
+    ],
     switchAccountDesc: 'ಉಳಿಸಿದ ಖಾತೆಗಳ ನಡುವೆ ಬದಲಿಸಿ ಅಥವಾ ಹೊಸದು ಸೇರಿಸಿ.',
     addNewAccount: 'ಹೊಸ ಖಾತೆ ಸೇರಿಸಿ',
     addAccount: 'ಖಾತೆ ಸೇರಿಸಿ',
