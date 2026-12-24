@@ -480,6 +480,56 @@ class TestScheduledDigestSlotsAndTimezones(unittest.TestCase):
             digest_script._find_due_slot_key(pref, off_utc, force_send=False)
         )
 
+    def test_delayed_github_cron_and_early_tolerance(self):
+        from datetime import datetime, timezone
+        from scripts import send_scheduled_digests as digest_script
+
+        pref = {
+            "frequency": "daily",
+            "timezone": "Asia/Calcutta",
+            "scheduled_times": ["06:00:00", "15:00:00"],
+            "sent_slot_keys": [],
+            "last_sent_at": None,
+        }
+        # Delayed +45 min (15:45 IST == 10:15 UTC) still catches the 15:00 slot
+        delayed_utc = datetime(2026, 12, 24, 10, 15, tzinfo=timezone.utc)
+        self.assertEqual(
+            digest_script._find_due_slot_key(pref, delayed_utc, force_send=False),
+            "2026-12-24@15:00",
+        )
+        # Early -1 min (14:59 IST == 09:29 UTC) also matches 15:00 slot
+        early_utc = datetime(2026, 12, 24, 9, 29, tzinfo=timezone.utc)
+        self.assertEqual(
+            digest_script._find_due_slot_key(pref, early_utc, force_send=False),
+            "2026-12-24@15:00",
+        )
+        # Already sent 15:00 slot -> never re-sent; 06:00 (>120 min ago) is NOT fired
+        pref["sent_slot_keys"] = ["2026-12-24@15:00"]
+        self.assertIsNone(
+            digest_script._find_due_slot_key(pref, delayed_utc, force_send=False)
+        )
+        # Past 120-min catchup window (17:05 IST == 11:35 UTC) -> not fired
+        too_late_utc = datetime(2026, 12, 24, 11, 35, tzinfo=timezone.utc)
+        pref["sent_slot_keys"] = []
+        self.assertIsNone(
+            digest_script._find_due_slot_key(pref, too_late_utc, force_send=False)
+        )
+
+    def test_manual_force_send_uses_non_polluting_slot_key(self):
+        from datetime import datetime, timezone
+        from scripts import send_scheduled_digests as digest_script
+
+        pref = {
+            "frequency": "daily",
+            "timezone": "Asia/Kolkata",
+            "scheduled_times": ["15:00:00"],
+            "sent_slot_keys": [],
+            "last_sent_at": None,
+        }
+        now_utc = datetime(2026, 12, 24, 9, 37, tzinfo=timezone.utc)
+        key = digest_script._find_due_slot_key(pref, now_utc, force_send=True)
+        self.assertEqual(key, "2026-12-24@15:07:manual")
+
 
 if __name__ == "__main__":
     unittest.main()

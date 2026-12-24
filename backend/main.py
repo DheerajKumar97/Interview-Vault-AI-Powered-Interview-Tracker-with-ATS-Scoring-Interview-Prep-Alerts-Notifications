@@ -20,6 +20,26 @@ from services.time_travel_service import enforce_time_travel_retention
 
 _resources_initialized: bool = False
 _RETENTION_INTERVAL_SECONDS: int = 6 * 60 * 60  # 6 hours
+_DIGEST_CHECK_INTERVAL_SECONDS: int = 60  # 1-minute precision when backend is awake
+
+
+async def _periodic_scheduled_digest_loop() -> None:
+    """
+    Check every 60 seconds for due email digest slots.
+    Shares atomic Supabase `last_sent_at` + `sent_slot_keys` claiming with the
+    GitHub Actions cron job so zero duplicate emails are ever sent.
+    """
+    from scripts.send_scheduled_digests import run_scheduled_digests
+
+    await asyncio.sleep(10)  # Let startup settle before first sweep
+    while True:
+        try:
+            await run_scheduled_digests(force_send=False, quiet_when_idle=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"   Warning: Scheduled digest loop error: {type(exc).__name__}", flush=True)
+        await asyncio.sleep(_DIGEST_CHECK_INTERVAL_SECONDS)
 
 
 async def _periodic_time_travel_retention_loop() -> None:
@@ -99,15 +119,18 @@ async def lifespan(app: FastAPI):
     print(f"   Pre-warmed resources: {warmed}", flush=True)
 
     retention_task = asyncio.create_task(_periodic_time_travel_retention_loop())
+    digest_task = asyncio.create_task(_periodic_scheduled_digest_loop())
     
     yield
     
     # Shutdown
-    retention_task.cancel()
-    try:
-        await retention_task
-    except asyncio.CancelledError:
-        pass
+    for task in (retention_task, digest_task):
+        task.cancel()
+    for task in (retention_task, digest_task):
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     print(" Interview Vault Python Backend shutting down...", flush=True)
 
 

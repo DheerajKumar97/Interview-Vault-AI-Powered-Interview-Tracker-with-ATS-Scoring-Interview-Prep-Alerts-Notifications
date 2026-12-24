@@ -27,6 +27,7 @@ python-multipart==0.0.6
 
 # APScheduler for background jobs (optional, for local cron)
 apscheduler==3.10.4
+tzdata>=2024.1
 
 # AI Providers
 openai>=1.0.0

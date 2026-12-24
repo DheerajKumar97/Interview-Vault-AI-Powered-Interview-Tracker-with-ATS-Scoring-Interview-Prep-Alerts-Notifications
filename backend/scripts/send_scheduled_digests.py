@@ -1,19 +1,22 @@
 """
-Scheduled Email Digest Runner (executed every 30 minutes via GitHub Actions).
+Scheduled Email Digest Runner (executed via off-peak 10-minute GitHub Actions cron AND
+the backend 60-second precision background loop).
 
-Supports Power BI Service-style scheduling:
-- Multiple daily time slots per user (`scheduled_times`, e.g. ['06:00:00', '18:30:00']).
-- Any standard IANA timezone (`timezone`, e.g. 'Asia/Kolkata', 'America/New_York', 'UTC').
-- Frequency windows (`daily`, `weekly`, `bi-weekly`, `monthly`, `quarterly`).
-- Per-slot deduplication via `sent_slot_keys` (`YYYY-MM-DD@HH:MM`) so the same slot never
-  sends twice on the same local day.
-- Optional CC and BCC recipient lists (`cc_emails`, `bcc_emails`).
-- Respects each user's Account Settings `email_alerts_enabled` toggle.
+Key guarantees:
+1. Generous delay catch-up window (-2 min early to +120 min late) so GitHub Actions cron
+   jitter/queue delays never cause a user's scheduled slot to be missed.
+2. Atomic optimistic slot claim in Supabase (`last_sent_at` compare-and-swap + `sent_slot_keys`)
+   so concurrent ticks from the live backend and GitHub Actions never send duplicate emails.
+3. Manual `FORCE_SEND=true` runs are non-destructive: they send immediately without overwriting
+   `last_sent_at` or polluting `sent_slot_keys` with ad-hoc minute keys.
+4. Supports multiple daily time slots (`scheduled_times`), any IANA timezone (`timezone`),
+   frequency windows (`daily`, `weekly`, `bi-weekly`, `monthly`, `quarterly`), optional CC/BCC,
+   and respects each user's Account Settings `email_alerts_enabled` toggle.
 """
 import asyncio
 import os
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -42,7 +45,9 @@ FREQUENCY_MIN_DAYS: dict[str, int] = {
     "quarterly": 88,
 }
 
-SLOT_WINDOW_MINUTES = 30
+# Allow firing up to 2 min early or catching up up to 120 min late (handles GitHub cron delays)
+EARLY_TOLERANCE_MINUTES = 2
+CATCHUP_WINDOW_MINUTES = 120
 MAX_STORED_SLOT_KEYS = 40
 
 TIMEZONE_ALIASES: dict[str, str] = {
@@ -113,9 +118,9 @@ def _find_due_slot_key(
     force_send: bool,
 ) -> Optional[str]:
     """
-    Determine if any configured local time slot is due within the current 30-minute window
-    for the user's configured timezone and frequency. Returns the slot key `YYYY-MM-DD@HH:MM`
-    to send, or None if not due.
+    Determine if any configured local time slot is due within [-EARLY_TOLERANCE_MINUTES,
+    +CATCHUP_WINDOW_MINUTES] for the user's configured timezone and frequency.
+    Returns the slot key `YYYY-MM-DD@HH:MM` to send, or None if not due.
     """
     tz = _resolve_timezone(pref.get("timezone"))
     local_now = now_utc.astimezone(tz)
@@ -123,7 +128,7 @@ def _find_due_slot_key(
     slots = _extract_time_slots(pref)
 
     if force_send:
-        return f"{date_str}@{local_now.strftime('%H:%M')}"
+        return f"{date_str}@{local_now.strftime('%H:%M')}:manual"
 
     existing_keys = {
         str(k).strip()
@@ -151,7 +156,7 @@ def _find_due_slot_key(
         sh, sm = (int(p) for p in slot.split(":"))
         slot_minutes = sh * 60 + sm
         delta = current_minutes - slot_minutes
-        if 0 <= delta < SLOT_WINDOW_MINUTES:
+        if -EARLY_TOLERANCE_MINUTES <= delta <= CATCHUP_WINDOW_MINUTES:
             return slot_key
 
     return None
@@ -168,9 +173,77 @@ def _compute_stats(applications: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-async def run_scheduled_digests() -> int:
-    force_send = os.getenv("FORCE_SEND", "false").strip().lower() in ("1", "true", "yes")
+def _claim_slot(
+    supabase: Any,
+    user_id: str,
+    prev_last_sent_at: Any,
+    prev_slot_keys: list[str],
+    due_slot_key: str,
+    now_iso: str,
+) -> tuple[bool, bool]:
+    """
+    Optimistically claim a due slot in Supabase before sending so concurrent workers
+    (backend loop + GitHub Actions) never send duplicate emails.
+
+    Returns (claimed, used_slot_keys_column).
+    """
+    updated_keys = (prev_slot_keys + [due_slot_key])[-MAX_STORED_SLOT_KEYS:]
+    try:
+        query = (
+            supabase.table("email_digest_preferences")
+            .update({"last_sent_at": now_iso, "sent_slot_keys": updated_keys})
+            .eq("user_id", user_id)
+        )
+        if prev_last_sent_at is None:
+            query = query.is_("last_sent_at", "null")
+        else:
+            query = query.eq("last_sent_at", prev_last_sent_at)
+        res = query.execute()
+        return (bool(res.data), True)
+    except Exception:
+        # Fallback if sent_slot_keys migration column isn't present yet
+        try:
+            query = (
+                supabase.table("email_digest_preferences")
+                .update({"last_sent_at": now_iso})
+                .eq("user_id", user_id)
+            )
+            if prev_last_sent_at is None:
+                query = query.is_("last_sent_at", "null")
+            else:
+                query = query.eq("last_sent_at", prev_last_sent_at)
+            res = query.execute()
+            return (bool(res.data), False)
+        except Exception as exc:
+            print(f"[DigestJob] Slot claim failed for user={user_id}: {type(exc).__name__}", flush=True)
+            return (False, False)
+
+
+def _rollback_slot_claim(
+    supabase: Any,
+    user_id: str,
+    prev_last_sent_at: Any,
+    prev_slot_keys: list[str],
+    used_slot_keys_column: bool,
+) -> None:
+    """Release a claimed slot if sending failed so the next tick retries cleanly."""
+    payload: dict[str, Any] = {"last_sent_at": prev_last_sent_at}
+    if used_slot_keys_column:
+        payload["sent_slot_keys"] = prev_slot_keys
+    try:
+        supabase.table("email_digest_preferences").update(payload).eq("user_id", user_id).execute()
+    except Exception as exc:
+        print(f"[DigestJob] Warning: failed to roll back slot claim ({type(exc).__name__})", flush=True)
+
+
+async def run_scheduled_digests(
+    force_send: Optional[bool] = None,
+    quiet_when_idle: bool = False,
+) -> int:
+    if force_send is None:
+        force_send = os.getenv("FORCE_SEND", "false").strip().lower() in ("1", "true", "yes")
     now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
 
     supabase = get_admin_client()
     prefs_res = (
@@ -180,7 +253,12 @@ async def run_scheduled_digests() -> int:
         .execute()
     )
     prefs = list(prefs_res.data or [])
-    print(f"[DigestJob] Found {len(prefs)} active digest preference(s). force_send={force_send}", flush=True)
+    if not quiet_when_idle:
+        print(
+            f"[DigestJob] Found {len(prefs)} active digest preference(s). "
+            f"now_utc={now_iso} force_send={force_send}",
+            flush=True,
+        )
 
     sent_count = 0
     skipped_count = 0
@@ -189,8 +267,17 @@ async def run_scheduled_digests() -> int:
     for pref in prefs:
         user_id = str(pref.get("user_id") or "").strip()
         frequency = str(pref.get("frequency") or "daily").strip().lower()
+        tz_raw = str(pref.get("timezone") or "Asia/Kolkata")
+        local_now_str = now.astimezone(_resolve_timezone(tz_raw)).strftime("%Y-%m-%d %H:%M")
+        slots = _extract_time_slots(pref)
         cc_emails = pref.get("cc_emails") if isinstance(pref.get("cc_emails"), list) else []
         bcc_emails = pref.get("bcc_emails") if isinstance(pref.get("bcc_emails"), list) else []
+        prev_last_sent_at = pref.get("last_sent_at")
+        prev_slot_keys = [
+            str(k).strip()
+            for k in (pref.get("sent_slot_keys") or [])
+            if str(k or "").strip()
+        ]
 
         if not user_id:
             skipped_count += 1
@@ -199,8 +286,16 @@ async def run_scheduled_digests() -> int:
         due_slot_key = _find_due_slot_key(pref, now, force_send)
         if not due_slot_key:
             skipped_count += 1
+            if not quiet_when_idle:
+                print(
+                    f"[DigestJob] Skip user={user_id[:8]}… reason=no_slot_in_window "
+                    f"tz={tz_raw} local_now={local_now_str} slots={slots}",
+                    flush=True,
+                )
             continue
 
+        claimed = False
+        used_slot_keys_col = False
         try:
             user_res = supabase.auth.admin.get_user_by_id(user_id)
             user_obj = getattr(user_res, "user", user_res)
@@ -211,8 +306,31 @@ async def run_scheduled_digests() -> int:
                 continue
             if isinstance(meta, dict) and meta.get("email_alerts_enabled") is False:
                 skipped_count += 1
-                print(f"[DigestJob] Skipping user={user_id} (email_alerts_enabled=False).", flush=True)
+                if not quiet_when_idle:
+                    print(
+                        f"[DigestJob] Skip user={user_id[:8]}… reason=email_alerts_disabled",
+                        flush=True,
+                    )
                 continue
+
+            # For scheduled runs, atomically claim the slot BEFORE sending to guarantee zero duplicates
+            if not force_send:
+                claimed, used_slot_keys_col = _claim_slot(
+                    supabase=supabase,
+                    user_id=user_id,
+                    prev_last_sent_at=prev_last_sent_at,
+                    prev_slot_keys=prev_slot_keys,
+                    due_slot_key=due_slot_key,
+                    now_iso=now_iso,
+                )
+                if not claimed:
+                    skipped_count += 1
+                    if not quiet_when_idle:
+                        print(
+                            f"[DigestJob] Skip user={user_id[:8]}… reason=already_claimed slot={due_slot_key}",
+                            flush=True,
+                        )
+                    continue
 
             apps_res = (
                 supabase.table("applications")
@@ -245,39 +363,32 @@ async def run_scheduled_digests() -> int:
             )
             sent_count += 1
             print(
-                f"[DigestJob] Sent digest to user={user_id} slot={due_slot_key} "
-                f"via {result.get('provider', 'unknown')} (cc={len(cc_emails)}, bcc={len(bcc_emails)}).",
+                f"[DigestJob] Sent user={user_id[:8]}… slot={due_slot_key} "
+                f"tz={tz_raw} local_now={local_now_str} force={force_send} "
+                f"via={result.get('provider', 'unknown')} (cc={len(cc_emails)}, bcc={len(bcc_emails)})",
+                flush=True,
+            )
+        except Exception as exc:
+            error_count += 1
+            if claimed:
+                _rollback_slot_claim(
+                    supabase=supabase,
+                    user_id=user_id,
+                    prev_last_sent_at=prev_last_sent_at,
+                    prev_slot_keys=prev_slot_keys,
+                    used_slot_keys_column=used_slot_keys_col,
+                )
+            print(
+                f"[DigestJob] Failed user={user_id[:8]}… slot={due_slot_key}: "
+                f"{type(exc).__name__}: {exc}",
                 flush=True,
             )
 
-            existing_keys = list(pref.get("sent_slot_keys") or [])
-            updated_keys = (existing_keys + [due_slot_key])[-MAX_STORED_SLOT_KEYS:]
-            try:
-                supabase.table("email_digest_preferences").update(
-                    {
-                        "last_sent_at": now.isoformat(),
-                        "sent_slot_keys": updated_keys,
-                    }
-                ).eq("user_id", user_id).execute()
-            except Exception:
-                # Fallback if migration columns haven't been added yet
-                try:
-                    supabase.table("email_digest_preferences").update(
-                        {"last_sent_at": now.isoformat()}
-                    ).eq("user_id", user_id).execute()
-                except Exception as upd_exc:
-                    print(
-                        f"[DigestJob] Warning: could not update last_sent_at ({type(upd_exc).__name__}).",
-                        flush=True,
-                    )
-        except Exception as exc:
-            error_count += 1
-            print(f"[DigestJob] Failed for user={user_id}: {type(exc).__name__}: {exc}", flush=True)
-
-    print(
-        f"[DigestJob] Completed: sent={sent_count}, skipped={skipped_count}, errors={error_count}",
-        flush=True,
-    )
+    if not quiet_when_idle or sent_count > 0 or error_count > 0:
+        print(
+            f"[DigestJob] Completed: sent={sent_count}, skipped={skipped_count}, errors={error_count}",
+            flush=True,
+        )
     return 1 if error_count > 0 and sent_count == 0 else 0
 
 

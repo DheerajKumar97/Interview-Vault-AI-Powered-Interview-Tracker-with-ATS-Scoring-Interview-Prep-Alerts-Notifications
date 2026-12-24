@@ -2,13 +2,13 @@ name: Daily Interview Vault Email Digest
 
 on:
   schedule:
-    # Runs every 30 minutes (:00 and :30 UTC) including 00:30 UTC == 06:00 AM IST
-    # so all user timezones and multiple daily scheduled time slots fire accurately.
-    - cron: '0,30 * * * *'
+    # Off-peak 10-minute intervals avoid GitHub Actions top-of-hour (:00/:30) cron congestion
+    # and reliably catch 6:00 AM IST (00:30 UTC) plus all user timezones and custom slots.
+    - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
     inputs:
       force_send:
-        description: 'Force send to all active digest users regardless of time slot / frequency window'
+        description: 'Force send to all active digest users (does NOT affect scheduled slots)'
         required: false
         default: false
         type: boolean
