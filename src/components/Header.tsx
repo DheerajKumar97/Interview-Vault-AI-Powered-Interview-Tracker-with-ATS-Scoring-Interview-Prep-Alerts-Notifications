@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
+import { supabase } from '@/integrations/supabase/client';
 import { ThemeMode, useProfileMenu } from '@/contexts/ProfileMenuContext';
 import { SupportedLang } from '@/data/profileMenuTranslations';
 import { Button } from '@/components/ui/button';
@@ -34,9 +35,12 @@ interface HeaderProps {
   transparent?: boolean;
 }
 
+const BILLING_PROMPT_PREFIX = 'interview_vault_billing_prompted_';
+
 const Header = ({ compact = false, transparent = false }: HeaderProps) => {
   const navigate = useNavigate();
-  const { user, signOut } = useAuth();
+  const location = useLocation();
+  const { user, session, signOut } = useAuth();
   const {
     activeAccount,
     theme,
@@ -44,6 +48,9 @@ const Header = ({ compact = false, transparent = false }: HeaderProps) => {
     notifications,
     unreadCount,
     strings,
+    plan,
+    transactions,
+    billingLoading,
     setTheme,
     setLang,
     markNotificationRead,
@@ -116,7 +123,88 @@ const Header = ({ compact = false, transparent = false }: HeaderProps) => {
     toast.success(`${strings.languageChangedToast} ${label}`);
   };
 
+  // Auto-open Billing & Plan once per login session for first-time or unused accounts
+  useEffect(() => {
+    if (!user?.id || !session?.access_token || billingLoading) return;
+    if (location.pathname.startsWith('/auth')) return;
+
+    const sessionKey = `${BILLING_PROMPT_PREFIX}${user.id}_${session.access_token.slice(-16)}`;
+    try {
+      if (sessionStorage.getItem(sessionKey)) return;
+    } catch {
+      return;
+    }
+
+    if (plan !== 'free' || transactions.length > 0) {
+      try {
+        sessionStorage.setItem(sessionKey, '1');
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const checkIfUnusedUser = async () => {
+      try {
+        const [appsRes, resumesRes, eventsRes, digestRes] = await Promise.all([
+          supabase.from('applications').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
+          supabase.from('resumes').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
+          supabase.from('interview_events').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
+          supabase.from('email_digest_preferences' as any).select('*', { count: 'exact', head: true }).eq('user_id', user.id),
+        ]);
+
+        if (cancelled) return;
+
+        // If any core query failed (e.g. transient network), skip auto-popup safely rather than guessing
+        const appsCount = appsRes.error ? -1 : (appsRes.count ?? 0);
+        const resumesCount = resumesRes.error ? -1 : (resumesRes.count ?? 0);
+        const eventsCount = eventsRes.error ? -1 : (eventsRes.count ?? 0);
+        const digestCount = digestRes.error ? 0 : (digestRes.count ?? 0);
+
+        if (appsCount < 0 || resumesCount < 0 || eventsCount < 0) return;
+
+        try {
+          sessionStorage.setItem(sessionKey, '1');
+        } catch {
+          // ignore storage errors
+        }
+
+        const hasUsedApp =
+          appsCount > 0 || resumesCount > 0 || eventsCount > 0 || digestCount > 0;
+
+        if (!hasUsedApp) {
+          timer = setTimeout(() => {
+            if (!cancelled) {
+              setOpenDialog('billing');
+            }
+          }, 450);
+        }
+      } catch (err) {
+        console.error('Billing onboarding check failed:', err);
+      }
+    };
+
+    void checkIfUnusedUser();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [user?.id, session?.access_token, billingLoading, plan, transactions.length, location.pathname]);
+
   const handleConfirmSignOut = async () => {
+    try {
+      Object.keys(sessionStorage).forEach((key) => {
+        if (key.startsWith(BILLING_PROMPT_PREFIX)) {
+          sessionStorage.removeItem(key);
+        }
+      });
+    } catch {
+      // ignore storage errors
+    }
     if (user) {
       await signOut();
       navigate('/auth/login', { replace: true });
