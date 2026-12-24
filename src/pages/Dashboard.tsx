@@ -59,6 +59,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
@@ -246,9 +247,75 @@ const Dashboard = () => {
   // Email digest modal states
   const [digestDialogOpen, setDigestDialogOpen] = useState(false);
   const [selectedFrequency, setSelectedFrequency] = useState<string>("");
-  const [selectedHour, setSelectedHour] = useState<string>("9");
+  const [selectedHour, setSelectedHour] = useState<string>("6");
   const [selectedMinute, setSelectedMinute] = useState<string>("00");
   const [selectedPeriod, setSelectedPeriod] = useState<string>("AM");
+  const [ccEmailsInput, setCcEmailsInput] = useState<string>("");
+  const [bccEmailsInput, setBccEmailsInput] = useState<string>("");
+
+  const parseRecipientEmails = (raw: string): { valid: string[]; invalid: string[] } => {
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const valid: string[] = [];
+    const invalid: string[] = [];
+    const seen = new Set<string>();
+    raw
+      .split(/[,;\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .forEach((addr) => {
+        if (!emailRe.test(addr)) {
+          invalid.push(addr);
+          return;
+        }
+        const key = addr.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          valid.push(addr);
+        }
+      });
+    return { valid, invalid };
+  };
+
+  const removeRecipientEmail = (currentRaw: string, addrToRemove: string): string => {
+    const { valid, invalid } = parseRecipientEmails(currentRaw);
+    const remaining = [
+      ...valid.filter((e) => e.toLowerCase() !== addrToRemove.toLowerCase()),
+      ...invalid,
+    ];
+    return remaining.join(", ");
+  };
+
+  useEffect(() => {
+    if (!digestDialogOpen) return;
+    supabase.auth.getUser().then(async ({ data: { user } }) => {
+      if (!user) return;
+      const { data, error } = await supabase
+        .from("email_digest_preferences" as any)
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (error || !data) return;
+      const pref = data as any;
+      if (pref.frequency) setSelectedFrequency(pref.frequency);
+      if (typeof pref.scheduled_time === "string" && pref.scheduled_time.includes(":")) {
+        const [hRaw, mRaw] = pref.scheduled_time.split(":");
+        const h24 = parseInt(hRaw, 10);
+        if (!Number.isNaN(h24)) {
+          const period = h24 >= 12 ? "PM" : "AM";
+          const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+          setSelectedHour(String(h12));
+          setSelectedMinute((mRaw || "00").padStart(2, "0"));
+          setSelectedPeriod(period);
+        }
+      }
+      if (Array.isArray(pref.cc_emails)) {
+        setCcEmailsInput(pref.cc_emails.join(", "));
+      }
+      if (Array.isArray(pref.bcc_emails)) {
+        setBccEmailsInput(pref.bcc_emails.join(", "));
+      }
+    });
+  }, [digestDialogOpen]);
 
   useEffect(() => {
     fetchAllApplications();
@@ -831,6 +898,17 @@ const Dashboard = () => {
         return;
       }
 
+      const ccParsed = parseRecipientEmails(ccEmailsInput);
+      const bccParsed = parseRecipientEmails(bccEmailsInput);
+      if (ccParsed.invalid.length > 0) {
+        toast.error(`Invalid CC email(s): ${ccParsed.invalid.join(", ")}`);
+        return;
+      }
+      if (bccParsed.invalid.length > 0) {
+        toast.error(`Invalid BCC email(s): ${bccParsed.invalid.join(", ")}`);
+        return;
+      }
+
       let hour24 = parseInt(selectedHour);
       if (selectedPeriod === "PM" && hour24 !== 12) {
         hour24 += 12;
@@ -839,20 +917,40 @@ const Dashboard = () => {
       }
       const timeString = `${hour24.toString().padStart(2, "0")}:${selectedMinute}:00`;
 
+      const basePayload = {
+        user_id: user.id,
+        frequency: selectedFrequency,
+        scheduled_time: timeString,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        is_active: true,
+      };
+
       const { error } = await supabase.from("email_digest_preferences" as any).upsert(
         {
-          user_id: user.id,
-          frequency: selectedFrequency,
-          scheduled_time: timeString,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          is_active: true,
+          ...basePayload,
+          cc_emails: ccParsed.valid,
+          bcc_emails: bccParsed.valid,
         },
         {
           onConflict: "user_id",
         }
       );
 
-      if (error) throw error;
+      if (error) {
+        const msg = String(error.message || "").toLowerCase();
+        if (msg.includes("cc_emails") || msg.includes("bcc_emails")) {
+          const { error: fallbackError } = await supabase
+            .from("email_digest_preferences" as any)
+            .upsert(basePayload, { onConflict: "user_id" });
+          if (fallbackError) throw fallbackError;
+          toast.warning(
+            "Schedule saved, but run supabase/migrations/20261224_add_cc_bcc_to_email_digest.sql to persist CC/BCC."
+          );
+          setDigestDialogOpen(false);
+          return;
+        }
+        throw error;
+      }
 
       toast.success(`Email digest scheduled for ${selectedHour}:${selectedMinute} ${selectedPeriod}!`);
       setDigestDialogOpen(false);
@@ -872,9 +970,20 @@ const Dashboard = () => {
         return;
       }
 
+      const ccParsed = parseRecipientEmails(ccEmailsInput);
+      const bccParsed = parseRecipientEmails(bccEmailsInput);
+      if (ccParsed.invalid.length > 0) {
+        toast.error(`Invalid CC email(s): ${ccParsed.invalid.join(", ")}`);
+        return;
+      }
+      if (bccParsed.invalid.length > 0) {
+        toast.error(`Invalid BCC email(s): ${bccParsed.invalid.join(", ")}`);
+        return;
+      }
+
       toast.success("Sending test email with dashboard data...");
       setDigestDialogOpen(false);
-      await sendDigestEmail();
+      await sendDigestEmail(ccParsed.valid, bccParsed.valid);
     } catch (error: any) {
       toast.error("Failed to send email");
       console.error(error);
@@ -882,7 +991,7 @@ const Dashboard = () => {
     }
   };
 
-  const sendDigestEmail = async () => {
+  const sendDigestEmail = async (ccEmails: string[] = [], bccEmails: string[] = []) => {
     try {
       const {
         data: { user },
@@ -922,6 +1031,8 @@ const Dashboard = () => {
           frequency: selectedFrequency,
           dashboardStats,
           recentApplications: recentApps || [],
+          ccEmails,
+          bccEmails,
         }),
       });
 
@@ -1173,6 +1284,82 @@ const Dashboard = () => {
                     <p className="text-xs text-gray-500 mt-1">
                       Emails will be sent at {selectedHour}:{selectedMinute} {selectedPeriod} ({Intl.DateTimeFormat().resolvedOptions().timeZone})
                     </p>
+                  </div>
+
+                  <div className="space-y-3 pt-2 border-t border-border/60">
+                    <p className="text-xs text-muted-foreground">
+                      Your account email receives the digest by default. Add optional CC or BCC recipients below (separate multiple emails with commas).
+                    </p>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="digest-cc" className="text-xs font-semibold text-gray-700">
+                        CC <span className="font-normal text-muted-foreground">(optional · multiple allowed)</span>
+                      </Label>
+                      <Input
+                        id="digest-cc"
+                        value={ccEmailsInput}
+                        onChange={(e) => setCcEmailsInput(e.target.value)}
+                        placeholder="mentor@example.com, friend@example.com"
+                        className="h-9 text-xs"
+                      />
+                      {(() => {
+                        const parsed = parseRecipientEmails(ccEmailsInput);
+                        return parsed.valid.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {parsed.valid.map((addr) => (
+                              <span
+                                key={addr}
+                                className="inline-flex items-center gap-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-200"
+                              >
+                                {addr}
+                                <button
+                                  type="button"
+                                  onClick={() => setCcEmailsInput(removeRecipientEmail(ccEmailsInput, addr))}
+                                  className="hover:text-red-500 leading-none"
+                                  aria-label={`Remove ${addr} from CC`}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        ) : null;
+                      })()}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="digest-bcc" className="text-xs font-semibold text-gray-700">
+                        BCC <span className="font-normal text-muted-foreground">(optional · multiple allowed)</span>
+                      </Label>
+                      <Input
+                        id="digest-bcc"
+                        value={bccEmailsInput}
+                        onChange={(e) => setBccEmailsInput(e.target.value)}
+                        placeholder="archive1@example.com, archive2@example.com"
+                        className="h-9 text-xs"
+                      />
+                      {(() => {
+                        const parsed = parseRecipientEmails(bccEmailsInput);
+                        return parsed.valid.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {parsed.valid.map((addr) => (
+                              <span
+                                key={addr}
+                                className="inline-flex items-center gap-1 rounded-full bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 px-2 py-0.5 text-[11px] font-medium text-purple-700 dark:text-purple-200"
+                              >
+                                {addr}
+                                <button
+                                  type="button"
+                                  onClick={() => setBccEmailsInput(removeRecipientEmail(bccEmailsInput, addr))}
+                                  className="hover:text-red-500 leading-none"
+                                  aria-label={`Remove ${addr} from BCC`}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        ) : null;
+                      })()}
+                    </div>
                   </div>
                 </div>
                 <DialogFooter className="flex gap-2">

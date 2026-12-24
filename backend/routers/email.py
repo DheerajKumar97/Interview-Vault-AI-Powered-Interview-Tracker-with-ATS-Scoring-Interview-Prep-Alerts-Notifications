@@ -78,6 +78,8 @@ class DigestEmailRequest(BaseModel):
     frequency: Optional[str] = "daily"
     dashboardStats: Optional[dict] = None
     recentApplications: Optional[list] = None
+    ccEmails: Optional[list[str]] = None
+    bccEmails: Optional[list[str]] = None
 
 
 class OTPEmailRequest(BaseModel):
@@ -315,7 +317,9 @@ async def send_digest_email(request: DigestEmailRequest):
             to_email=request.email,
             to_name="User",
             subject=f" Your {frequency_labels.get(request.frequency, 'Scheduled')} Interview Vault Digest",
-            html_content=html_content
+            html_content=html_content,
+            cc_emails=request.ccEmails,
+            bcc_emails=request.bccEmails,
         )
         
         print(f" Email Digest sent via {result.get('provider', 'brevo')}: {result.get('messageId')}")

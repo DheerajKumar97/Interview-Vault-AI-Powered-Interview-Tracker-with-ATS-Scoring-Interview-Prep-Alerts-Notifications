@@ -350,6 +350,82 @@ class TestEmailAlertsToggleEnforcement(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Query Sent Time", html_body)
         self.assertIn("Dec 24, 2026, 10:01:00 AM (Asia/Kolkata)", html_body)
 
+    async def test_digest_email_forwards_cc_and_bcc(self):
+        mock_sb = self._mock_supabase_with_user(user_metadata={"email_alerts_enabled": True})
+        mock_send = AsyncMock(
+            return_value={"success": True, "messageId": "<dig-1>", "provider": "gmail_smtp"}
+        )
+        with (
+            patch.object(email_router, "get_admin_client", return_value=mock_sb),
+            patch.object(email_router, "send_email_via_brevo", mock_send),
+        ):
+            async with _make_email_client() as client:
+                res = await client.post(
+                    "/api/send-digest-email",
+                    json={
+                        "email": "user@example.com",
+                        "frequency": "daily",
+                        "ccEmails": ["cc1@example.com", "cc2@example.com"],
+                        "bccEmails": ["bcc1@example.com"],
+                    },
+                )
+        self.assertEqual(res.status_code, 200)
+        kwargs = mock_send.await_args.kwargs
+        self.assertEqual(kwargs["cc_emails"], ["cc1@example.com", "cc2@example.com"])
+        self.assertEqual(kwargs["bcc_emails"], ["bcc1@example.com"])
+
+    async def test_brevo_transport_includes_cc_and_bcc_arrays(self):
+        brevo_cm, brevo_client = _mock_brevo_httpx("<brevo-cc-bcc>")
+        with (
+            patch.dict(
+                os.environ,
+                {"SMTP_USER": "sender@gmail.com", "SMTP_PASS": "", "BREVO_API_KEY": "test-key"},
+                clear=False,
+            ),
+            patch.object(email_service.httpx, "AsyncClient", return_value=brevo_cm),
+        ):
+            result = await email_service.send_email_via_brevo(
+                to_email="user@example.com",
+                to_name="Test User",
+                subject="Digest",
+                html_content="<p>Hi</p>",
+                cc_emails=["cc@example.com", "CC@example.com"],
+                bcc_emails=["bcc@example.com"],
+            )
+        self.assertTrue(result["success"])
+        sent_json = brevo_client.post.call_args.kwargs["json"]
+        self.assertEqual(sent_json["cc"], [{"email": "cc@example.com"}])
+        self.assertEqual(sent_json["bcc"], [{"email": "bcc@example.com"}])
+
+    async def test_gmail_smtp_sets_multiple_cc_and_bcc_headers(self):
+        mock_server = MagicMock()
+        smtp_cm = MagicMock()
+        smtp_cm.__enter__ = MagicMock(return_value=mock_server)
+        smtp_cm.__exit__ = MagicMock(return_value=False)
+
+        with (
+            patch.dict(
+                os.environ,
+                {"SMTP_USER": "sender@gmail.com", "SMTP_PASS": "abcd efgh ijkl mnop", "BREVO_API_KEY": ""},
+                clear=False,
+            ),
+            patch.object(email_service.smtplib, "SMTP_SSL", return_value=smtp_cm),
+        ):
+            result = await email_service.send_email_via_brevo(
+                to_email="owner@example.com",
+                to_name="Owner",
+                subject="Digest",
+                html_content="<p>Summary</p>",
+                cc_emails=["cc1@example.com", "cc2@example.com", "CC1@example.com"],
+                bcc_emails=["bcc1@example.com", "bcc2@example.com"],
+            )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["provider"], "gmail_smtp")
+        sent_msg = mock_server.send_message.call_args.args[0]
+        self.assertEqual(sent_msg["Cc"], "cc1@example.com, cc2@example.com")
+        self.assertEqual(sent_msg["Bcc"], "bcc1@example.com, bcc2@example.com")
+
 
 if __name__ == "__main__":
     unittest.main()

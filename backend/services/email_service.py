@@ -42,6 +42,23 @@ def _get_smtp_credentials() -> tuple[str, str]:
     return smtp_user.strip(), "".join(raw_pass.split())
 
 
+def _normalize_email_list(emails: Optional[list[str]]) -> list[str]:
+    """Strip, validate basic format, and deduplicate optional CC/BCC email lists."""
+    if not emails:
+        return []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in emails:
+        addr = str(raw or "").strip()
+        if not addr or "@" not in addr:
+            continue
+        key = addr.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(addr)
+    return cleaned
+
+
 def _send_gmail_smtp_sync(
     smtp_user: str,
     smtp_pass: str,
@@ -52,12 +69,20 @@ def _send_gmail_smtp_sync(
     sender_name: str,
     reply_to_email: Optional[str] = None,
     reply_to_name: Optional[str] = None,
+    cc_emails: Optional[list[str]] = None,
+    bcc_emails: Optional[list[str]] = None,
 ) -> str:
     """Send an HTML email synchronously over Gmail SMTP SSL (port 465)."""
     message_id = make_msgid(domain="gmail.com")
+    cc_list = _normalize_email_list(cc_emails)
+    bcc_list = _normalize_email_list(bcc_emails)
     msg = EmailMessage()
     msg["From"] = formataddr((sender_name, smtp_user))
     msg["To"] = formataddr((to_name, to_email)) if to_name else to_email
+    if cc_list:
+        msg["Cc"] = ", ".join(cc_list)
+    if bcc_list:
+        msg["Bcc"] = ", ".join(bcc_list)
     if reply_to_email:
         msg["Reply-To"] = formataddr((reply_to_name or reply_to_email, reply_to_email))
     msg["Subject"] = subject
@@ -84,10 +109,14 @@ async def _send_via_brevo_api(
     brevo_api_key: str,
     reply_to_email: Optional[str] = None,
     reply_to_name: Optional[str] = None,
+    cc_emails: Optional[list[str]] = None,
+    bcc_emails: Optional[list[str]] = None,
 ) -> dict:
     """Send email via Brevo HTTP API as a fallback transport."""
     effective_reply_email = (reply_to_email or sender_email).strip()
     effective_reply_name = (reply_to_name or sender_name).strip()
+    cc_list = _normalize_email_list(cc_emails)
+    bcc_list = _normalize_email_list(bcc_emails)
     email_data = {
         "sender": {
             "name": sender_name,
@@ -106,6 +135,10 @@ async def _send_via_brevo_api(
         "subject": subject,
         "htmlContent": html_content,
     }
+    if cc_list:
+        email_data["cc"] = [{"email": addr} for addr in cc_list]
+    if bcc_list:
+        email_data["bcc"] = [{"email": addr} for addr in bcc_list]
 
     async with httpx.AsyncClient() as client:
         response = await client.post(
@@ -139,6 +172,8 @@ async def send_email_via_brevo(
     sender_email: str = None,
     reply_to_email: Optional[str] = None,
     reply_to_name: Optional[str] = None,
+    cc_emails: Optional[list[str]] = None,
+    bcc_emails: Optional[list[str]] = None,
 ) -> dict:
     """
     Send email using Gmail SMTP (primary, full DMARC/DKIM alignment for @gmail.com)
@@ -169,6 +204,8 @@ async def send_email_via_brevo(
                 sender_name,
                 reply_to_email,
                 reply_to_name,
+                cc_emails,
+                bcc_emails,
             )
             return {
                 "success": True,
@@ -206,6 +243,8 @@ async def send_email_via_brevo(
         brevo_api_key=brevo_api_key,
         reply_to_email=reply_to_email,
         reply_to_name=reply_to_name,
+        cc_emails=cc_emails,
+        bcc_emails=bcc_emails,
     )
 
 
