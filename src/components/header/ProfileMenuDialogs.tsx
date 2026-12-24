@@ -56,6 +56,7 @@ export type ProfileDialogKey =
 
 interface ProfileMenuDialogsProps {
   openDialog: ProfileDialogKey;
+  highlightEmailAlerts?: boolean;
   onClose: () => void;
   onConfirmSignOut: () => Promise<void> | void;
 }
@@ -138,6 +139,7 @@ export const UserAvatar: React.FC<{
 
 export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
   openDialog,
+  highlightEmailAlerts = false,
   onClose,
   onConfirmSignOut,
 }) => {
@@ -173,6 +175,16 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
   const [confirmPw, setConfirmPw] = useState('');
   const [pwError, setPwError] = useState('');
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const emailAlertsRowRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (openDialog === 'settings' && highlightEmailAlerts) {
+      const timer = setTimeout(() => {
+        emailAlertsRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+  }, [openDialog, highlightEmailAlerts]);
 
   // Switch Account state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -619,6 +631,11 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
             <h3 className="text-sm font-semibold text-foreground">
               {strings.notificationPreferences}
             </h3>
+            {highlightEmailAlerts && !notificationPrefs.emailAlerts && (
+              <div className="animate-email-alert-blink rounded-lg border border-blue-400/60 bg-blue-50/80 dark:bg-blue-950/50 dark:border-blue-500/50 px-3 py-2 text-xs text-blue-800 dark:text-blue-200">
+                Turn on <strong>Email alerts</strong> below to configure and receive Scheduled Email Digests.
+              </div>
+            )}
             {(
               [
                 ['emailAlerts', strings.emailAlerts, strings.emailAlertsDesc],
@@ -626,10 +643,18 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
                 ['weeklyDigest', strings.weeklyDigest, strings.weeklyDigestDesc],
                 ['marketingUpdates', strings.marketingUpdates, strings.marketingUpdatesDesc],
               ] as const
-            ).map(([key, title, desc]) => (
+            ).map(([key, title, desc]) => {
+              const isHighlighted =
+                key === 'emailAlerts' && highlightEmailAlerts && !notificationPrefs.emailAlerts;
+              return (
               <div
                 key={key}
-                className="flex items-center justify-between gap-3 rounded-lg border border-border p-3"
+                ref={key === 'emailAlerts' ? emailAlertsRowRef : undefined}
+                className={`flex items-center justify-between gap-3 rounded-lg border p-3 transition-all ${
+                  isHighlighted
+                    ? 'border-blue-500 ring-2 ring-blue-500/35 bg-blue-50/70 dark:bg-blue-950/40'
+                    : 'border-border'
+                }`}
               >
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{title}</p>
@@ -644,7 +669,8 @@ export const ProfileMenuDialogs: React.FC<ProfileMenuDialogsProps> = ({
                   aria-label={title}
                 />
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <Separator />

@@ -2,12 +2,13 @@ name: Daily Interview Vault Email Digest
 
 on:
   schedule:
-    # Runs every day at 00:30 UTC == 06:00 AM IST
-    - cron: '30 0 * * *'
+    # Runs every 30 minutes (:00 and :30 UTC) including 00:30 UTC == 06:00 AM IST
+    # so all user timezones and multiple daily scheduled time slots fire accurately.
+    - cron: '0,30 * * * *'
   workflow_dispatch:
     inputs:
       force_send:
-        description: 'Force send to all active digest users regardless of frequency window'
+        description: 'Force send to all active digest users regardless of time slot / frequency window'
         required: false
         default: false
         type: boolean
@@ -29,9 +30,9 @@ jobs:
       - name: Install required Python packages
         run: |
           python -m pip install --upgrade pip
-          pip install supabase httpx python-dotenv pydantic fastapi email-validator
+          pip install supabase httpx python-dotenv pydantic fastapi email-validator tzdata
 
-      - name: Send scheduled email digests (6:00 AM IST)
+      - name: Send scheduled email digests
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

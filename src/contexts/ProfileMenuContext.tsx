@@ -119,6 +119,10 @@ interface ProfileMenuContextType {
   notificationPrefs: NotificationPrefs;
   lang: SupportedLang;
   strings: ProfileMenuStrings;
+  requestedDialog: 'settings' | null;
+  highlightEmailAlerts: boolean;
+  requestAccountSettingsForEmailAlerts: () => void;
+  clearRequestedDialog: () => void;
   setTheme: (theme: ThemeMode) => void;
   setLang: (lang: SupportedLang) => void;
   updateActiveProfile: (
@@ -147,6 +151,18 @@ export const ProfileMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [transactions, setTransactions] = useState<PaymentTransaction[]>([]);
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingTableReady, setBillingTableReady] = useState(true);
+  const [requestedDialog, setRequestedDialog] = useState<'settings' | null>(null);
+  const [highlightEmailAlerts, setHighlightEmailAlerts] = useState(false);
+
+  const requestAccountSettingsForEmailAlerts = useCallback(() => {
+    setHighlightEmailAlerts(true);
+    setRequestedDialog('settings');
+  }, []);
+
+  const clearRequestedDialog = useCallback(() => {
+    setRequestedDialog(null);
+    setHighlightEmailAlerts(false);
+  }, []);
 
   // Reload isolated per-user state whenever the logged-in user changes.
   useEffect(() => {
@@ -523,6 +539,10 @@ export const ProfileMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
         notificationPrefs: state.notificationPrefs,
         lang,
         strings,
+        requestedDialog,
+        highlightEmailAlerts,
+        requestAccountSettingsForEmailAlerts,
+        clearRequestedDialog,
         setTheme,
         setLang,
         updateActiveProfile,

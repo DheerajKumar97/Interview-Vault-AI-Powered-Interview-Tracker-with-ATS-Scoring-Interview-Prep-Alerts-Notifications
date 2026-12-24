@@ -25,6 +25,13 @@ import {
   loadDashboardConfig,
   saveDashboardConfig,
 } from "@/utils/dashboardConfig";
+import {
+  getAllTimezoneOptions,
+  getDefaultUserTimezone,
+  normalizeTimezoneValue,
+} from "@/utils/timezones";
+import { useAuth } from "@/contexts/AuthContext";
+import { useProfileMenu } from "@/contexts/ProfileMenuContext";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import Header from "@/components/Header";
@@ -33,21 +40,26 @@ import {
   Briefcase,
   Building2,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronsUpDown,
+  Clock,
   Eye,
   FileText,
   Filter,
   Gift,
+  Globe,
   Layers,
   Mail,
   MapPin,
+  Plus,
   RotateCcw,
   Target,
   TrendingUp,
   Trophy,
   UserCheck,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import {
@@ -229,6 +241,11 @@ const formatShortDate = (dateKey: string): string => {
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const { user: authUser } = useAuth();
+  const { notificationPrefs, requestAccountSettingsForEmailAlerts } = useProfileMenu();
+  const isEmailAlertsEnabled =
+    notificationPrefs.emailAlerts &&
+    authUser?.user_metadata?.email_alerts_enabled !== false;
   const [allApplications, setAllApplications] = useState<ApplicationRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -244,14 +261,111 @@ const Dashboard = () => {
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
 
-  // Email digest modal states
+  // Email digest modal states (Power BI Service-style multi-time + all time zones)
+  type DigestTimeSlot = { id: string; hour: string; minute: string; period: "AM" | "PM" };
+  const MAX_DIGEST_TIMES = 8;
+  const timezoneOptions = useMemo(() => getAllTimezoneOptions(), []);
   const [digestDialogOpen, setDigestDialogOpen] = useState(false);
   const [selectedFrequency, setSelectedFrequency] = useState<string>("");
-  const [selectedHour, setSelectedHour] = useState<string>("6");
-  const [selectedMinute, setSelectedMinute] = useState<string>("00");
-  const [selectedPeriod, setSelectedPeriod] = useState<string>("AM");
+  const [scheduledTimes, setScheduledTimes] = useState<DigestTimeSlot[]>([
+    { id: "slot-1", hour: "6", minute: "00", period: "AM" },
+  ]);
+  const [selectedTimezone, setSelectedTimezone] = useState<string>(() =>
+    getDefaultUserTimezone()
+  );
+  const [timezoneOpen, setTimezoneOpen] = useState(false);
+  const [timezoneSearch, setTimezoneSearch] = useState("");
   const [ccEmailsInput, setCcEmailsInput] = useState<string>("");
   const [bccEmailsInput, setBccEmailsInput] = useState<string>("");
+
+  const filteredTimezoneOptions = useMemo(() => {
+    const q = timezoneSearch.trim().toLowerCase();
+    if (!q) return timezoneOptions;
+    return timezoneOptions.filter(
+      (tz) =>
+        tz.label.toLowerCase().includes(q) ||
+        tz.value.toLowerCase().includes(q) ||
+        tz.offsetLabel.toLowerCase().includes(q)
+    );
+  }, [timezoneOptions, timezoneSearch]);
+
+  const slotTo24h = (slot: DigestTimeSlot): string => {
+    let hour24 = parseInt(slot.hour, 10);
+    if (Number.isNaN(hour24)) hour24 = 6;
+    if (slot.period === "PM" && hour24 !== 12) {
+      hour24 += 12;
+    } else if (slot.period === "AM" && hour24 === 12) {
+      hour24 = 0;
+    }
+    return `${hour24.toString().padStart(2, "0")}:${slot.minute.padStart(2, "0")}:00`;
+  };
+
+  const parse24hToSlot = (raw: string, idx: number): DigestTimeSlot | null => {
+    if (typeof raw !== "string" || !raw.includes(":")) return null;
+    const [hRaw, mRaw] = raw.split(":");
+    const h24 = parseInt(hRaw, 10);
+    if (Number.isNaN(h24) || h24 < 0 || h24 > 23) return null;
+    const period: "AM" | "PM" = h24 >= 12 ? "PM" : "AM";
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const min = Math.max(0, Math.min(59, parseInt(mRaw || "0", 10) || 0));
+    return {
+      id: `slot-${Date.now()}-${idx}`,
+      hour: String(h12),
+      minute: String(min).padStart(2, "0"),
+      period,
+    };
+  };
+
+  const formatSlotDisplay = (slot: DigestTimeSlot) =>
+    `${slot.hour}:${slot.minute.padStart(2, "0")} ${slot.period}`;
+
+  const handleAddTimeSlot = () => {
+    setScheduledTimes((prev) => {
+      if (prev.length >= MAX_DIGEST_TIMES) return prev;
+      const existing24h = new Set(prev.map(slotTo24h));
+      const lastSlot = prev[prev.length - 1];
+      let baseHour24 = lastSlot ? parseInt(slotTo24h(lastSlot).split(":")[0], 10) : 6;
+      const baseMin = lastSlot ? lastSlot.minute : "00";
+      let nextHour24 = (baseHour24 + 3) % 24;
+      for (let i = 0; i < 24; i++) {
+        const candidate = `${String(nextHour24).padStart(2, "0")}:${baseMin}:00`;
+        if (!existing24h.has(candidate)) break;
+        nextHour24 = (nextHour24 + 1) % 24;
+      }
+      const nextPeriod: "AM" | "PM" = nextHour24 >= 12 ? "PM" : "AM";
+      const nextHour12 = nextHour24 % 12 === 0 ? 12 : nextHour24 % 12;
+      return [
+        ...prev,
+        {
+          id: `slot-${Date.now()}-${prev.length + 1}`,
+          hour: String(nextHour12),
+          minute: baseMin,
+          period: nextPeriod,
+        },
+      ];
+    });
+  };
+
+  const handleUpdateTimeSlot = (
+    slotId: string,
+    field: "hour" | "minute" | "period",
+    value: string
+  ) => {
+    setScheduledTimes((prev) =>
+      prev.map((slot) =>
+        slot.id === slotId
+          ? {
+              ...slot,
+              [field]: field === "period" ? (value as "AM" | "PM") : value,
+            }
+          : slot
+      )
+    );
+  };
+
+  const handleRemoveTimeSlot = (slotId: string) => {
+    setScheduledTimes((prev) => (prev.length <= 1 ? prev : prev.filter((s) => s.id !== slotId)));
+  };
 
   const parseRecipientEmails = (raw: string): { valid: string[]; invalid: string[] } => {
     const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -297,16 +411,19 @@ const Dashboard = () => {
       if (error || !data) return;
       const pref = data as any;
       if (pref.frequency) setSelectedFrequency(pref.frequency);
-      if (typeof pref.scheduled_time === "string" && pref.scheduled_time.includes(":")) {
-        const [hRaw, mRaw] = pref.scheduled_time.split(":");
-        const h24 = parseInt(hRaw, 10);
-        if (!Number.isNaN(h24)) {
-          const period = h24 >= 12 ? "PM" : "AM";
-          const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-          setSelectedHour(String(h12));
-          setSelectedMinute((mRaw || "00").padStart(2, "0"));
-          setSelectedPeriod(period);
+      if (Array.isArray(pref.scheduled_times) && pref.scheduled_times.length > 0) {
+        const parsedSlots = pref.scheduled_times
+          .map((raw: string, i: number) => parse24hToSlot(raw, i))
+          .filter(Boolean) as DigestTimeSlot[];
+        if (parsedSlots.length > 0) {
+          setScheduledTimes(parsedSlots.slice(0, MAX_DIGEST_TIMES));
         }
+      } else if (typeof pref.scheduled_time === "string") {
+        const single = parse24hToSlot(pref.scheduled_time, 0);
+        if (single) setScheduledTimes([single]);
+      }
+      if (pref.timezone) {
+        setSelectedTimezone(normalizeTimezoneValue(pref.timezone));
       }
       if (Array.isArray(pref.cc_emails)) {
         setCcEmailsInput(pref.cc_emails.join(", "));
@@ -888,7 +1005,21 @@ const Dashboard = () => {
     };
   }, [filteredApplications]);
 
+  const promptEnableEmailAlerts = () => {
+    setDigestDialogOpen(false);
+    toast.info(
+      "Email alerts are turned off in Account Settings. Please turn them on to configure Scheduled Email Digest."
+    );
+    window.setTimeout(() => {
+      requestAccountSettingsForEmailAlerts();
+    }, 0);
+  };
+
   const handleSaveDigestPreference = async () => {
+    if (!isEmailAlertsEnabled) {
+      promptEnableEmailAlerts();
+      return;
+    }
     try {
       const {
         data: { user },
@@ -909,25 +1040,21 @@ const Dashboard = () => {
         return;
       }
 
-      let hour24 = parseInt(selectedHour);
-      if (selectedPeriod === "PM" && hour24 !== 12) {
-        hour24 += 12;
-      } else if (selectedPeriod === "AM" && hour24 === 12) {
-        hour24 = 0;
-      }
-      const timeString = `${hour24.toString().padStart(2, "0")}:${selectedMinute}:00`;
+      const uniqueTimes24h = Array.from(new Set(scheduledTimes.map(slotTo24h))).sort();
+      const primaryTime24h = uniqueTimes24h[0] || "06:00:00";
 
       const basePayload = {
         user_id: user.id,
         frequency: selectedFrequency,
-        scheduled_time: timeString,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        scheduled_time: primaryTime24h,
+        timezone: selectedTimezone,
         is_active: true,
       };
 
       const { error } = await supabase.from("email_digest_preferences" as any).upsert(
         {
           ...basePayload,
+          scheduled_times: uniqueTimes24h,
           cc_emails: ccParsed.valid,
           bcc_emails: bccParsed.valid,
         },
@@ -938,13 +1065,17 @@ const Dashboard = () => {
 
       if (error) {
         const msg = String(error.message || "").toLowerCase();
-        if (msg.includes("cc_emails") || msg.includes("bcc_emails")) {
+        if (
+          msg.includes("cc_emails") ||
+          msg.includes("bcc_emails") ||
+          msg.includes("scheduled_times")
+        ) {
           const { error: fallbackError } = await supabase
             .from("email_digest_preferences" as any)
             .upsert(basePayload, { onConflict: "user_id" });
           if (fallbackError) throw fallbackError;
           toast.warning(
-            "Schedule saved, but run supabase/migrations/20261224_add_cc_bcc_to_email_digest.sql to persist CC/BCC."
+            "Schedule saved, but run supabase/migrations/20261224_add_cc_bcc_to_email_digest.sql to persist multiple times & CC/BCC."
           );
           setDigestDialogOpen(false);
           return;
@@ -952,7 +1083,11 @@ const Dashboard = () => {
         throw error;
       }
 
-      toast.success(`Email digest scheduled for ${selectedHour}:${selectedMinute} ${selectedPeriod}!`);
+      const displayTimes = scheduledTimes.map(formatSlotDisplay).join(", ");
+      const tzObj = timezoneOptions.find((t) => t.value === selectedTimezone);
+      toast.success(
+        `Email digest scheduled for ${displayTimes} (${tzObj?.offsetLabel || selectedTimezone})!`
+      );
       setDigestDialogOpen(false);
     } catch (error: any) {
       toast.error("Failed to save preference");
@@ -961,6 +1096,10 @@ const Dashboard = () => {
   };
 
   const handleSendTestEmail = async () => {
+    if (!isEmailAlertsEnabled) {
+      promptEnableEmailAlerts();
+      return;
+    }
     try {
       const {
         data: { user },
@@ -1200,17 +1339,35 @@ const Dashboard = () => {
               View Data
             </Button>
 
-            <Dialog open={digestDialogOpen} onOpenChange={setDigestDialogOpen}>
-              <DialogTrigger asChild>
-                <Button
-                  variant="outline"
-                  className="h-9 px-4 text-xs font-semibold bg-white/95 border-purple-200 text-purple-700 hover:bg-purple-50 rounded-lg shadow-sm"
-                >
-                  <Mail className="h-3.5 w-3.5 mr-1.5" />
-                  Scheduled Email Digest
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-lg" aria-describedby="digest-description">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isEmailAlertsEnabled) {
+                  promptEnableEmailAlerts();
+                  return;
+                }
+                setDigestDialogOpen(true);
+              }}
+              className="h-9 px-4 text-xs font-semibold bg-white/95 border-purple-200 text-purple-700 hover:bg-purple-50 rounded-lg shadow-sm"
+            >
+              <Mail className="h-3.5 w-3.5 mr-1.5" />
+              Scheduled Email Digest
+            </Button>
+
+            <Dialog
+              open={digestDialogOpen}
+              onOpenChange={(open) => {
+                if (open && !isEmailAlertsEnabled) {
+                  promptEnableEmailAlerts();
+                  return;
+                }
+                setDigestDialogOpen(open);
+              }}
+            >
+              <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto" aria-describedby="digest-description">
                 <DialogHeader>
                   <DialogTitle className="text-xl font-bold text-purple-700">Schedule Email Digest</DialogTitle>
                 </DialogHeader>
@@ -1243,47 +1400,177 @@ const Dashboard = () => {
                     </RadioGroup>
                   </div>
 
-                  <div>
-                    <Label className="text-sm font-semibold text-gray-700 mb-2 block">Select Time</Label>
-                    <div className="flex items-center gap-2">
-                      <Select value={selectedHour} onValueChange={setSelectedHour}>
-                        <SelectTrigger className="w-20">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Array.from({ length: 12 }, (_, i) => i + 1).map((hour) => (
-                            <SelectItem key={hour} value={hour.toString()}>
-                              {hour}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <span className="text-lg font-bold">:</span>
-                      <Select value={selectedMinute} onValueChange={setSelectedMinute}>
-                        <SelectTrigger className="w-20">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Array.from({ length: 60 }, (_, i) => i).map((minute) => (
-                            <SelectItem key={minute} value={minute.toString().padStart(2, "0")}>
-                              {minute.toString().padStart(2, "0")}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Select value={selectedPeriod} onValueChange={setSelectedPeriod}>
-                        <SelectTrigger className="w-20">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="AM">AM</SelectItem>
-                          <SelectItem value="PM">PM</SelectItem>
-                        </SelectContent>
-                      </Select>
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+                        <Globe className="h-3.5 w-3.5 text-purple-600" />
+                        Time zone
+                      </Label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={timezoneOpen}
+                        onClick={() => {
+                          setTimezoneOpen((prev) => !prev);
+                          setTimezoneSearch("");
+                        }}
+                        className="w-full justify-between text-xs font-normal h-9 px-3"
+                      >
+                        <span className="truncate">
+                          {timezoneOptions.find((t) => t.value === selectedTimezone)?.label ||
+                            selectedTimezone}
+                        </span>
+                        <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-60" />
+                      </Button>
+                      {timezoneOpen && (
+                        <div className="mt-1.5 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg overflow-hidden">
+                          <div className="p-2 border-b border-border">
+                            <Input
+                              autoFocus
+                              value={timezoneSearch}
+                              onChange={(e) => setTimezoneSearch(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.stopPropagation();
+                                  setTimezoneOpen(false);
+                                }
+                              }}
+                              placeholder="Search time zone (e.g., IST, UTC, New York)..."
+                              className="h-8 text-xs"
+                            />
+                          </div>
+                          <div
+                            className="max-h-56 overflow-y-auto overscroll-contain p-1"
+                            onWheel={(e) => e.stopPropagation()}
+                          >
+                            {filteredTimezoneOptions.length === 0 ? (
+                              <p className="py-4 text-center text-xs text-muted-foreground">
+                                No time zone found.
+                              </p>
+                            ) : (
+                              filteredTimezoneOptions.map((tz) => (
+                                <button
+                                  key={tz.value}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedTimezone(tz.value);
+                                    setTimezoneOpen(false);
+                                    setTimezoneSearch("");
+                                  }}
+                                  className={`w-full flex items-center rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground ${
+                                    selectedTimezone === tz.value
+                                      ? "bg-accent/70 font-medium"
+                                      : ""
+                                  }`}
+                                >
+                                  <Check
+                                    className={`mr-2 h-3.5 w-3.5 shrink-0 ${
+                                      selectedTimezone === tz.value
+                                        ? "opacity-100 text-purple-600"
+                                        : "opacity-0"
+                                    }`}
+                                  />
+                                  <span className="truncate">{tz.label}</span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <p className="text-xs text-gray-500 mt-1">
-                      Emails will be sent at {selectedHour}:{selectedMinute} {selectedPeriod} ({Intl.DateTimeFormat().resolvedOptions().timeZone})
-                    </p>
+
+                    <div className="space-y-2">
+                      <Label className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5 text-purple-600" />
+                        Time
+                        <span className="text-xs font-normal text-muted-foreground">
+                          ({scheduledTimes.length}/{MAX_DIGEST_TIMES})
+                        </span>
+                      </Label>
+                      <div className="space-y-2">
+                        {scheduledTimes.map((slot) => (
+                          <div key={slot.id} className="flex items-center gap-2">
+                            <Select
+                              value={slot.hour}
+                              onValueChange={(val) => handleUpdateTimeSlot(slot.id, "hour", val)}
+                            >
+                              <SelectTrigger className="w-20 h-9">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {Array.from({ length: 12 }, (_, i) => i + 1).map((hour) => (
+                                  <SelectItem key={hour} value={hour.toString()}>
+                                    {hour}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <span className="text-lg font-bold">:</span>
+                            <Select
+                              value={slot.minute}
+                              onValueChange={(val) => handleUpdateTimeSlot(slot.id, "minute", val)}
+                            >
+                              <SelectTrigger className="w-20 h-9">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {Array.from({ length: 60 }, (_, i) => i).map((minute) => (
+                                  <SelectItem key={minute} value={minute.toString().padStart(2, "0")}>
+                                    {minute.toString().padStart(2, "0")}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <Select
+                              value={slot.period}
+                              onValueChange={(val) => handleUpdateTimeSlot(slot.id, "period", val)}
+                            >
+                              <SelectTrigger className="w-20 h-9">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="AM">AM</SelectItem>
+                                <SelectItem value="PM">PM</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            {scheduledTimes.length > 1 && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => handleRemoveTimeSlot(slot.id)}
+                                className="h-9 w-9 text-muted-foreground hover:text-destructive shrink-0"
+                                aria-label={`Remove ${formatSlotDisplay(slot)}`}
+                              >
+                                <X className="h-4 w-4" />
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleAddTimeSlot}
+                        disabled={scheduledTimes.length >= MAX_DIGEST_TIMES}
+                        className="h-8 px-2 text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Add another time
+                      </Button>
+
+                      <p className="text-xs text-muted-foreground">
+                        Emails will be sent at{" "}
+                        <strong className="font-medium text-foreground">
+                          {scheduledTimes.map(formatSlotDisplay).join(", ")}
+                        </strong>{" "}
+                        ({timezoneOptions.find((t) => t.value === selectedTimezone)?.offsetLabel || ""}{" "}
+                        {selectedTimezone})
+                      </p>
+                    </div>
                   </div>
 
                   <div className="space-y-3 pt-2 border-t border-border/60">

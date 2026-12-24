@@ -427,5 +427,59 @@ class TestEmailAlertsToggleEnforcement(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent_msg["Bcc"], "bcc1@example.com, bcc2@example.com")
 
 
+class TestScheduledDigestSlotsAndTimezones(unittest.TestCase):
+    def test_ist_multiple_slots_and_deduplication(self):
+        from datetime import datetime, timezone
+        from scripts import send_scheduled_digests as digest_script
+
+        pref = {
+            "frequency": "daily",
+            "timezone": "Asia/Kolkata",
+            "scheduled_times": ["06:00:00", "18:30:00"],
+            "sent_slot_keys": [],
+            "last_sent_at": None,
+        }
+        # 00:35 UTC == 06:05 AM IST -> matches 06:00 slot
+        morning_utc = datetime(2026, 12, 24, 0, 35, tzinfo=timezone.utc)
+        self.assertEqual(
+            digest_script._find_due_slot_key(pref, morning_utc, force_send=False),
+            "2026-12-24@06:00",
+        )
+        # Already sent -> skipped
+        pref["sent_slot_keys"] = ["2026-12-24@06:00"]
+        self.assertIsNone(
+            digest_script._find_due_slot_key(pref, morning_utc, force_send=False)
+        )
+        # 13:05 UTC == 18:35 IST -> matches second slot on the same day
+        evening_utc = datetime(2026, 12, 24, 13, 5, tzinfo=timezone.utc)
+        self.assertEqual(
+            digest_script._find_due_slot_key(pref, evening_utc, force_send=False),
+            "2026-12-24@18:30",
+        )
+
+    def test_new_york_timezone_slot_matching(self):
+        from datetime import datetime, timezone
+        from scripts import send_scheduled_digests as digest_script
+
+        pref = {
+            "frequency": "weekly",
+            "timezone": "America/New_York",
+            "scheduled_times": ["09:00:00"],
+            "sent_slot_keys": [],
+            "last_sent_at": "2026-12-10T14:00:00+00:00",
+        }
+        # 14:10 UTC == 09:10 EST on 2026-12-24 -> due
+        due_utc = datetime(2026, 12, 24, 14, 10, tzinfo=timezone.utc)
+        self.assertEqual(
+            digest_script._find_due_slot_key(pref, due_utc, force_send=False),
+            "2026-12-24@09:00",
+        )
+        # Wrong hour -> not due
+        off_utc = datetime(2026, 12, 24, 16, 10, tzinfo=timezone.utc)
+        self.assertIsNone(
+            digest_script._find_due_slot_key(pref, off_utc, force_send=False)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

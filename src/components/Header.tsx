@@ -51,6 +51,9 @@ const Header = ({ compact = false, transparent = false }: HeaderProps) => {
     plan,
     transactions,
     billingLoading,
+    requestedDialog,
+    highlightEmailAlerts: ctxHighlightEmailAlerts,
+    clearRequestedDialog,
     setTheme,
     setLang,
     markNotificationRead,
@@ -75,6 +78,14 @@ const Header = ({ compact = false, transparent = false }: HeaderProps) => {
     mq.addEventListener('change', update);
     return () => mq.removeEventListener('change', update);
   }, []);
+
+  // Allow other pages (e.g. Dashboard digest prompt) to open Account Settings via context
+  useEffect(() => {
+    if (requestedDialog === 'settings') {
+      setMenuOpen(false);
+      setOpenDialog('settings');
+    }
+  }, [requestedDialog]);
 
   // Close desktop dropdown on outside click or Escape key.
   useEffect(() => {
@@ -606,7 +617,11 @@ const Header = ({ compact = false, transparent = false }: HeaderProps) => {
       {user && (
         <ProfileMenuDialogs
           openDialog={openDialog}
-          onClose={() => setOpenDialog(null)}
+          highlightEmailAlerts={ctxHighlightEmailAlerts}
+          onClose={() => {
+            setOpenDialog(null);
+            clearRequestedDialog();
+          }}
           onConfirmSignOut={handleConfirmSignOut}
         />
       )}

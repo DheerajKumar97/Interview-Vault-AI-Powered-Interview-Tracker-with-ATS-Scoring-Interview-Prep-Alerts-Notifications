@@ -53,6 +53,7 @@ export interface ApplicationsFilterPatch {
 export const DASHBOARD_UPDATED_EVENT = "interview-vault:dashboard-updated";
 export const APPLICATIONS_UPDATED_EVENT = "interview-vault:applications-updated";
 export const APPLICATIONS_FILTER_UPDATED_EVENT = "interview-vault:applications-filter-updated";
+export const OPEN_ACCOUNT_SETTINGS_EVENT = "interview-vault:open-account-settings";
 
 const PENDING_APP_FILTER_KEY = "interview_vault_pending_app_filter";
 
